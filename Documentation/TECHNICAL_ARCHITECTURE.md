@@ -6,7 +6,8 @@
   - `Project/js/storage.js` — Versioned `localStorage` (`moneywise_data_v1`, `version: 1`), schema validation, local-date future-income rejection, corruption recovery, JSON backup validation, and sample data generator.
   - `Project/js/calculations.js` — Pure accounting functions, goal pace & status calculations, filtering, and monthly budget progress.
   - `Project/js/insights.js` — Rules-based financial observations and recommendations engine across Spending Behaviour, Savings Behaviour, Budget Intelligence, and Personalised Recommendations.
-  - `Project/js/ai.js` — MoneyWise AI client module with explicit user consent gate, minimal summary builder, and transparent rules-based local assistant fallback.
+  - `Project/js/challenges.js` — Voluntary Smart Savings Challenges generator and progress calculator tailored to actual user activity.
+  - `Project/js/ai.js` — MoneyWise AI client module with explicit user consent gate, question-relevant record retrieval (bounded for large histories), and transparent rules-based local assistant fallback.
   - `Project/api/ai.js` — Vercel serverless function for Google Gemini (`gemini-2.5-flash`) using `process.env.GEMINI_API_KEY` exclusively on the server, with per-IP rate limiting and graceful 503 fallback when unconfigured.
   - `Project/js/charts.js` — Theme-aware Chart.js 4.4.3 wrapper with clean chart lifecycle management.
   - `Project/js/ui.js` — Safe DOM builder (`textContent` / `document.createElement`) preventing XSS from user-entered notes or goal names.

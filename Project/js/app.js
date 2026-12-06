@@ -8,6 +8,7 @@
   var Storage = window.MoneyWiseStorage;
   var Calc = window.MoneyWiseCalc;
   var Insights = window.MoneyWiseInsights;
+  var Challenges = window.MoneyWiseChallenges;
   var AI = window.MoneyWiseAI;
   var Charts = window.MoneyWiseCharts;
   var UI = window.MoneyWiseUI;
@@ -28,6 +29,7 @@
     storage: Storage,
     calc: Calc,
     insights: Insights,
+    challenges: Challenges,
     ai: AI,
     charts: Charts,
     currentView: 'dashboard',
@@ -48,6 +50,15 @@
   function persist() {
     Storage.saveState(ctx.state);
   }
+
+  function syncMilestones() {
+    if (typeof Calc.reconcileMilestones !== 'function') return [];
+    var res = Calc.reconcileMilestones(ctx.state, Calc.getTodayISO());
+    ctx.state.milestones = res.milestones;
+    return res.newlyEarned;
+  }
+
+  syncMilestones();
 
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
@@ -254,6 +265,7 @@
         ctx.state.savingsGoals.push(payload);
         UI.showToast('Savings goal created.');
       }
+      syncMilestones();
       persist();
       UI.closeModal();
       renderCurrentView();
@@ -270,6 +282,7 @@
       function () {
         ctx.state.savingsGoals = ctx.state.savingsGoals.filter(function (g) { return g.id !== goal.id; });
         ctx.state.savingsContributions = ctx.state.savingsContributions.filter(function (c) { return c.goalId !== goal.id; });
+        syncMilestones();
         persist();
         renderCurrentView();
         UI.showToast('Savings goal deleted.');
@@ -324,13 +337,186 @@
         return;
       }
       ctx.state.savingsContributions.push(payload);
+      var unlocked = syncMilestones();
       persist();
       UI.closeModal();
       renderCurrentView();
-      UI.showToast('Contribution added to ' + goal.name + '!');
+      if (unlocked.length > 0) {
+        UI.showToast('Milestone unlocked: ' + unlocked[unlocked.length - 1].label + '!');
+      } else {
+        UI.showToast('Contribution added to ' + goal.name + '!');
+      }
     });
 
     UI.openModal('Contribute to ' + goal.name, form);
+  }
+
+  function openContributionsHistoryModal(goal, existingContrib) {
+    var el = UI.el;
+    var currency = ctx.state.preferences.currency;
+    var list = ctx.state.savingsContributions
+      .filter(function (c) { return c.goalId === goal.id; })
+      .slice()
+      .sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+
+    if (existingContrib) {
+      var summary = Calc.computeSummary(ctx.state);
+      var maxAllowed = Calc.round2(summary.unallocatedBalance + existingContrib.amount);
+      var amtInput = el('input', { type: 'number', className: 'input', step: '0.01', min: '0.01', value: String(existingContrib.amount), required: true });
+      var dateInput = el('input', { type: 'date', className: 'input', value: existingContrib.date, required: true });
+      var noteInput = el('input', { type: 'text', className: 'input', maxlength: '140', value: existingContrib.note || '' });
+      var errorBox = el('div', { className: 'field-error' });
+
+      var editForm = el('form', { className: 'form-stack', noValidate: true }, [
+        el('p', { style: 'margin:0;font-size:0.84rem;color:var(--text-secondary);', text: 'Max allowed with current cash balance: ' + Calc.formatCurrency(maxAllowed, currency) }),
+        el('div', { className: 'field' }, [el('label', { text: 'Amount' }), amtInput]),
+        el('div', { className: 'field' }, [el('label', { text: 'Date' }), dateInput]),
+        el('div', { className: 'field' }, [el('label', { text: 'Note' }), noteInput]),
+        errorBox,
+        el('div', { className: 'modal-actions' }, [
+          el('button', { type: 'button', className: 'btn btn-secondary', text: 'Back', onClick: function () { openContributionsHistoryModal(goal, null); } }),
+          el('button', { type: 'submit', className: 'btn btn-primary', text: 'Save Contribution' })
+        ])
+      ]);
+
+      editForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var updated = {
+          id: existingContrib.id,
+          goalId: goal.id,
+          amount: Number(amtInput.value),
+          date: dateInput.value,
+          note: noteInput.value.trim()
+        };
+        var err = Storage.validateContribution(updated);
+        if (err) { errorBox.textContent = err; return; }
+        if (updated.amount > maxAllowed) {
+          errorBox.textContent = 'Cannot exceed available unallocated balance (' + Calc.formatCurrency(maxAllowed, currency) + ').';
+          return;
+        }
+        ctx.state.savingsContributions = ctx.state.savingsContributions.map(function (c) { return c.id === updated.id ? updated : c; });
+        syncMilestones();
+        persist();
+        UI.closeModal();
+        renderCurrentView();
+        UI.showToast('Contribution updated.');
+      });
+
+      UI.openModal('Edit Contribution — ' + goal.name, editForm);
+      return;
+    }
+
+    var body = el('div', { className: 'form-stack' });
+    if (list.length === 0) {
+      body.appendChild(el('p', { style: 'margin:0;color:var(--text-secondary);', text: 'No contributions recorded for this goal yet.' }));
+    } else {
+      list.forEach(function (c) {
+        body.appendChild(el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-md);' }, [
+          el('div', null, [
+            el('strong', { text: Calc.formatCurrency(c.amount, currency) }),
+            el('div', { style: 'font-size:0.78rem;color:var(--text-muted);', text: c.date + (c.note ? ' · ' + c.note : '') })
+          ]),
+          el('div', { style: 'display:flex;gap:4px;' }, [
+            el('button', { type: 'button', className: 'btn btn-ghost btn-sm', text: 'Edit', onClick: function () { openContributionsHistoryModal(goal, c); } }),
+            el('button', {
+              type: 'button',
+              className: 'btn btn-ghost btn-sm',
+              text: 'Delete',
+              onClick: function () {
+                ctx.state.savingsContributions = ctx.state.savingsContributions.filter(function (item) { return item.id !== c.id; });
+                syncMilestones();
+                persist();
+                renderCurrentView();
+                openContributionsHistoryModal(goal, null);
+                UI.showToast('Contribution deleted.');
+              }
+            })
+          ])
+        ]));
+      });
+    }
+    body.appendChild(el('div', { className: 'modal-actions' }, [
+      el('button', { type: 'button', className: 'btn btn-secondary', text: 'Close', onClick: UI.closeModal })
+    ]));
+    UI.openModal('Contributions — ' + goal.name, body);
+  }
+
+  function acknowledgeMilestones() {
+    ctx.state.milestones = (ctx.state.milestones || []).map(function (ms) {
+      return Object.assign({}, ms, { celebrated: true });
+    });
+    persist();
+    renderCurrentView();
+  }
+
+  // --- Smart Savings Challenges Actions ---
+  function acceptChallenge(ch) {
+    if (!ctx.state.challenges) ctx.state.challenges = [];
+    if (ctx.state.challenges.some(function (item) { return item.templateKey === ch.templateKey; })) {
+      return;
+    }
+    ctx.state.challenges.push(Object.assign({}, ch, {
+      id: Storage.generateId('ch'),
+      status: 'active',
+      acceptedDate: Calc.getTodayISO()
+    }));
+    persist();
+    renderCurrentView();
+    UI.showToast('Challenge accepted!');
+  }
+
+  function completeChallenge(challengeId) {
+    ctx.state.challenges = (ctx.state.challenges || []).map(function (ch) {
+      if (ch.id !== challengeId) return ch;
+      return Object.assign({}, ch, { status: 'completed', completedDate: Calc.getTodayISO() });
+    });
+    persist();
+    renderCurrentView();
+    UI.showToast('Challenge marked complete!');
+  }
+
+  function dismissChallenge(ch) {
+    var existing = (ctx.state.challenges || []).find(function (item) { return item.id === ch.id || item.templateKey === ch.templateKey; });
+    if (existing) {
+      ctx.state.challenges = ctx.state.challenges.map(function (item) {
+        return item.id === existing.id ? Object.assign({}, item, { status: 'dismissed' }) : item;
+      });
+    } else {
+      ctx.state.challenges.push(Object.assign({}, ch, { id: Storage.generateId('ch'), status: 'dismissed' }));
+    }
+    persist();
+    renderCurrentView();
+    UI.showToast('Challenge dismissed.');
+  }
+
+  function openChallengeTargetModal(ch) {
+    var el = UI.el;
+    var targetInput = el('input', { type: 'number', className: 'input', step: '1', min: '1', value: String(ch.targetAmount || 1), required: true });
+    var errorBox = el('div', { className: 'field-error' });
+    var form = el('form', { className: 'form-stack', noValidate: true }, [
+      el('div', { className: 'field' }, [el('label', { text: 'Adjusted Target' }), targetInput]),
+      errorBox,
+      el('div', { className: 'modal-actions' }, [
+        el('button', { type: 'button', className: 'btn btn-secondary', text: 'Cancel', onClick: UI.closeModal }),
+        el('button', { type: 'submit', className: 'btn btn-primary', text: 'Save Target' })
+      ])
+    ]);
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var val = Number(targetInput.value);
+      if (!Number.isFinite(val) || val <= 0) {
+        errorBox.textContent = 'Target must be greater than zero.';
+        return;
+      }
+      ctx.state.challenges = (ctx.state.challenges || []).map(function (item) {
+        return item.id === ch.id ? Object.assign({}, item, { targetAmount: Math.round(val * 100) / 100 }) : item;
+      });
+      persist();
+      UI.closeModal();
+      renderCurrentView();
+      UI.showToast('Challenge target updated.');
+    });
+    UI.openModal('Adjust Challenge Target', form);
   }
 
   // --- Monthly Budget Modal & Actions ---
@@ -435,6 +621,7 @@
         'Replace & Restore',
         function () {
           ctx.state = check.state;
+          syncMilestones();
           persist();
           applyTheme(ctx.state.preferences.theme);
           renderCurrentView();
@@ -451,6 +638,7 @@
     sample.preferences.theme = ctx.state.preferences.theme;
     sample.preferences.currency = ctx.state.preferences.currency;
     ctx.state = sample;
+    syncMilestones();
     persist();
     renderCurrentView();
     UI.showToast('Sample data loaded.');
@@ -517,6 +705,7 @@
       question: text,
       state: ctx.state,
       calc: Calc,
+      insights: Insights,
       consentGranted: ctx.aiState.consentGranted,
       useGemini: ctx.aiState.useGemini,
       history: history
@@ -550,6 +739,12 @@
     openGoalModal: openGoalModal,
     deleteGoal: deleteGoal,
     openContributionModal: openContributionModal,
+    openContributionsHistoryModal: openContributionsHistoryModal,
+    acknowledgeMilestones: acknowledgeMilestones,
+    acceptChallenge: acceptChallenge,
+    completeChallenge: completeChallenge,
+    dismissChallenge: dismissChallenge,
+    openChallengeTargetModal: openChallengeTargetModal,
     openBudgetModal: openBudgetModal,
     deleteBudget: deleteBudget,
     exportBackup: exportBackup,

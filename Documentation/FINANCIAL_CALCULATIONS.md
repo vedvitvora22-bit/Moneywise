@@ -30,3 +30,9 @@ For a selected `YYYY-MM` month and expense category:
 - **Spent:** Sum of `Money Out` transactions in that category during that month.
 - **Remaining:** `limit - spent`.
 - **Alert Thresholds:** `warning` at $\ge 80\%$ used; `exceeded` at $\ge 100\%$ used.
+
+## Savings Milestones
+Milestones (`First contribution`, `10%`, `25%`, `50%`, `75%`, `Goal achieved`) are reconciled deterministically from actual `savingsContributions` via `reconcileMilestones()`:
+- Newly reached thresholds are persisted with the contribution date and shown once.
+- Editing or deleting contributions recalculates earned milestones and removes any threshold no longer met.
+- Contributions remain allocations of existing cash, never income or expenses.

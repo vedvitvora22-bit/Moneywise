@@ -1,7 +1,7 @@
 /**
  * MoneyWise AI — Your Personal Money Companion
- * Supports explicit-consent context sharing, optional Gemini serverless endpoint,
- * and a transparent rules-based local assistant fallback.
+ * Retrieves question-relevant records and calculated figures from localStorage-backed state,
+ * supports explicit-consent Gemini serverless calls, and provides a full local fallback.
  */
 (function (global) {
   'use strict';
@@ -9,25 +9,70 @@
   var SUGGESTED_QUESTIONS = [
     'Where am I spending the most?',
     'How much did I spend this month?',
+    'Compare my spending this month vs last month.',
     'Am I on track to reach my savings goal?',
     'Why is my available balance different from my total balance?',
     'How can I manage my monthly budget better?',
-    'What does allocated savings mean?',
-    'How do I edit a transaction?',
-    'Explain my spending chart.'
+    'What insights or alerts do I have right now?',
+    'How do I edit a transaction?'
   ];
 
-  function buildMinimalContext(state, calc, todayISO) {
+  function selectRelevantTransactions(question, transactions) {
+    var sorted = (transactions || []).slice().sort(function (a, b) {
+      return a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
+    });
+    if (sorted.length <= 25) {
+      return sorted.map(function (tx) {
+        return { date: tx.date, type: tx.type, amount: tx.amount, category: tx.category, note: tx.note || '' };
+      });
+    }
+
+    var q = (question || '').toLowerCase();
+    var tokens = q.split(/[^a-z0-9-]+/).filter(function (t) { return t.length >= 3; });
+
+    var scored = sorted.map(function (tx, idx) {
+      var score = idx < 10 ? 2 : 0; // Keep recent context
+      var hay = (tx.category + ' ' + (tx.note || '') + ' ' + tx.date + ' ' + (tx.type === 'in' ? 'income' : 'expense')).toLowerCase();
+      tokens.forEach(function (tok) {
+        if (hay.indexOf(tok) !== -1) score += 5;
+      });
+      return { tx: tx, score: score };
+    });
+
+    scored.sort(function (a, b) {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.tx.date < b.tx.date ? 1 : -1;
+    });
+
+    return scored.slice(0, 25).map(function (item) {
+      var tx = item.tx;
+      return { date: tx.date, type: tx.type, amount: tx.amount, category: tx.category, note: tx.note || '' };
+    });
+  }
+
+  function buildMinimalContext(state, calc, todayISO, question, insightsModule) {
     var today = todayISO || calc.getTodayISO();
     var currentMonth = today.slice(0, 7);
+    var parts = currentMonth.split('-');
+    var prevDate = new Date(Number(parts[0]), Number(parts[1]) - 2, 1);
+    var prevMonth = prevDate.getFullYear() + '-' + String(prevDate.getMonth() + 1).padStart(2, '0');
+
+    var txs = state.transactions || [];
     var summary = calc.computeSummary(state);
-    var monthSpend = calc.computeCategorySpending(state.transactions, { month: currentMonth });
-    var allSpend = calc.computeCategorySpending(state.transactions, {});
+    var monthSpend = calc.computeCategorySpending(txs, { month: currentMonth });
+    var prevMonthSpend = calc.computeCategorySpending(txs, { month: prevMonth });
+    var allSpend = calc.computeCategorySpending(txs, {});
+    var monthlyHistory = calc.computeMonthlyTrends(txs, {}).slice(-12);
+    var yearlyHistory = calc.computeYearlyTrends ? calc.computeYearlyTrends(txs) : [];
+
+    var goalNameMap = {};
     var goals = (state.savingsGoals || []).map(function (g) {
+      goalNameMap[g.id] = g.name;
       var m = calc.computeGoalMetrics(g, state.savingsContributions, today);
       return {
         name: g.name,
         targetAmount: m.targetAmount,
+        targetDate: g.targetDate,
         accumulated: m.accumulated,
         remaining: m.remaining,
         percentage: m.percentage,
@@ -37,9 +82,24 @@
         status: m.statusLabel
       };
     });
-    var budgets = calc.computeBudgetsProgress(state.budgets, state.transactions, currentMonth).map(function (b) {
+
+    var recentContributions = (state.savingsContributions || [])
+      .slice()
+      .sort(function (a, b) { return a.date < b.date ? 1 : -1; })
+      .slice(0, 15)
+      .map(function (c) {
+        return {
+          goal: goalNameMap[c.goalId] || 'Goal',
+          amount: c.amount,
+          date: c.date,
+          note: c.note || ''
+        };
+      });
+
+    var budgets = calc.computeBudgetsProgress(state.budgets, txs, currentMonth).map(function (b) {
       return {
         category: b.category,
+        month: b.month,
         limit: b.limit,
         spent: b.spent,
         remaining: b.remaining,
@@ -48,16 +108,30 @@
       };
     });
 
+    var activeInsights = insightsModule && typeof insightsModule.generateInsights === 'function'
+      ? insightsModule.generateInsights(state, calc, today).slice(0, 8).map(function (a) {
+        return { group: a.group, category: a.category, title: a.title, message: a.message };
+      })
+      : [];
+
     return {
       currency: (state.preferences && state.preferences.currency) || 'INR',
       asOfDate: today,
       currentMonth: currentMonth,
+      previousMonth: prevMonth,
+      totalTransactionCount: txs.length,
       totals: summary,
       currentMonthSpending: monthSpend,
+      previousMonthSpending: prevMonthSpend,
       allTimeSpendingTotal: allSpend.total,
-      allTimeTopCategories: allSpend.items.slice(0, 5),
+      allTimeTopCategories: allSpend.items.slice(0, 7),
+      monthlyHistory: monthlyHistory,
+      yearlyHistory: yearlyHistory,
+      relevantTransactions: selectRelevantTransactions(question, txs),
       goals: goals,
-      currentMonthBudgets: budgets
+      recentContributions: recentContributions,
+      currentMonthBudgets: budgets,
+      insights: activeInsights
     };
   }
 
@@ -86,7 +160,7 @@
       var baseExplain = 'Concept: Cash Balance = Total Money Received − Total Money Spent. Allocated Savings is the sum of your contributions earmarked for savings goals (it is not counted as an expense). Unallocated Available Balance = Cash Balance − Allocated Savings, which is the cash you can still spend or allocate.';
       if (context && context.totals) {
         var t = context.totals;
-        baseExplain += '\n\nYour figures: Cash Balance is ' + fmt(t.cashBalance) + ' (' + fmt(t.totalIncome) + ' in − ' + fmt(t.totalExpenses) + ' out), Allocated Savings is ' + fmt(t.allocatedSavings) + ', leaving ' + fmt(t.unallocatedBalance) + ' unallocated.';
+        baseExplain += '\n\nRecorded figures: Cash Balance is ' + fmt(t.cashBalance) + ' (' + fmt(t.totalIncome) + ' in − ' + fmt(t.totalExpenses) + ' out), Allocated Savings is ' + fmt(t.allocatedSavings) + ', leaving ' + fmt(t.unallocatedBalance) + ' unallocated.';
       }
       return { reply: baseExplain, provider: 'local' };
     }
@@ -114,7 +188,32 @@
     // Personalised data questions — require explicit consent context
     if (!context) {
       return {
-        reply: 'To answer with your personal figures, enable "Share my MoneyWise summary" above so I can read your recorded totals, categories, and goals. Otherwise, I can still help with general budgeting tips or how to use MoneyWise features.',
+        reply: 'To answer with your personal figures, enable "Share my MoneyWise summary" above so I can read your recorded totals, transactions, budgets, and goals. Otherwise, I can still help with general budgeting tips or how to use MoneyWise features.',
+        provider: 'local'
+      };
+    }
+
+    if (q.indexOf('compare') !== -1 || q.indexOf('last month') !== -1 || q.indexOf('previous month') !== -1 || q.indexOf('trend') !== -1) {
+      var currTotal = context.currentMonthSpending ? context.currentMonthSpending.total : 0;
+      var prevTotal = context.previousMonthSpending ? context.previousMonthSpending.total : 0;
+      if (currTotal === 0 && prevTotal === 0) {
+        return { reply: 'Recorded data: No expenses are recorded for ' + context.currentMonth + ' or ' + context.previousMonth + ' yet, so a month-over-month comparison is not available.', provider: 'local' };
+      }
+      var diff = calc.round2(currTotal - prevTotal);
+      var pctText = prevTotal > 0 ? ' (' + (diff >= 0 ? '+' : '') + Math.round((diff / prevTotal) * 100) + '%)' : '';
+      return {
+        reply: 'Recorded comparison: In ' + context.currentMonth + ', you spent ' + fmt(currTotal) + ' compared to ' + fmt(prevTotal) + ' in ' + context.previousMonth + ' — a difference of ' + (diff >= 0 ? '+' : '-') + fmt(Math.abs(diff)) + pctText + '.',
+        provider: 'local'
+      };
+    }
+
+    if (q.indexOf('insight') !== -1 || q.indexOf('alert') !== -1) {
+      if (!context.insights || context.insights.length === 0) {
+        return { reply: 'You do not have enough recorded activity for active insights yet. Add a few transactions or a savings goal to unlock automatic alerts.', provider: 'local' };
+      }
+      var insLines = context.insights.slice(0, 4).map(function (i) { return '• ' + i.title + ' — ' + i.message; });
+      return {
+        reply: 'Active MoneyWise Insights:\n' + insLines.join('\n'),
         provider: 'local'
       };
     }
@@ -129,7 +228,7 @@
       }
       var top = spendSet.data.items[0];
       return {
-        reply: 'Personal observation (' + spendSet.label + '): Your highest-spending category is ' + top.category + ' at ' + fmt(top.amount) + ', which is ' + top.percentage + '% of your ' + fmt(spendSet.data.total) + ' total expenses.',
+        reply: 'Recorded observation (' + spendSet.label + '): Your highest-spending category is ' + top.category + ' at ' + fmt(top.amount) + ', which is ' + top.percentage + '% of your ' + fmt(spendSet.data.total) + ' total expenses.',
         provider: 'local'
       };
     }
@@ -141,7 +240,7 @@
       }
       var breakdown = ms.items.slice(0, 3).map(function (i) { return i.category + ' (' + fmt(i.amount) + ')'; }).join(', ');
       return {
-        reply: 'Personal observation: In ' + context.currentMonth + ', you spent ' + fmt(ms.total) + ' (sum of all Money Out entries dated in ' + context.currentMonth + '). Top categories: ' + breakdown + '.',
+        reply: 'Recorded observation: In ' + context.currentMonth + ', you spent ' + fmt(ms.total) + ' (sum of all Money Out entries dated in ' + context.currentMonth + '). Top categories: ' + breakdown + '.',
         provider: 'local'
       };
     }
@@ -154,14 +253,33 @@
         return '• ' + g.name + ': ' + fmt(g.accumulated) + ' / ' + fmt(g.targetAmount) + ' (' + g.percentage + '%, status: ' + g.status + ', needs ' + fmt(g.requiredDaily) + '/day)';
       });
       return {
-        reply: 'Personal observation on your savings goals:\n' + lines.join('\n') + '\n\nUnallocated cash currently available to allocate: ' + fmt(context.totals.unallocatedBalance) + '.',
+        reply: 'Recorded observation on your savings goals:\n' + lines.join('\n') + '\n\nUnallocated cash currently available to allocate: ' + fmt(context.totals.unallocatedBalance) + '.',
         provider: 'local'
       };
     }
 
+    // Keyword match against relevantTransactions (notes / categories)
+    var tokens = q.split(/[^a-z0-9]+/).filter(function (t) { return t.length >= 3; });
+    if (tokens.length > 0 && context.relevantTransactions && context.relevantTransactions.length > 0) {
+      var matched = context.relevantTransactions.filter(function (tx) {
+        var hay = (tx.category + ' ' + (tx.note || '')).toLowerCase();
+        return tokens.some(function (tok) { return hay.indexOf(tok) !== -1; });
+      });
+      if (matched.length > 0) {
+        var matchSum = matched.reduce(function (acc, tx) { return acc + Number(tx.amount); }, 0);
+        var sampleRows = matched.slice(0, 4).map(function (tx) {
+          return tx.date + ': ' + (tx.type === 'in' ? '+' : '-') + fmt(tx.amount) + ' (' + tx.category + (tx.note ? ' — ' + tx.note : '') + ')';
+        });
+        return {
+          reply: 'Recorded matching transactions (' + matched.length + ' found, total ' + fmt(matchSum) + '):\n• ' + sampleRows.join('\n• '),
+          provider: 'local'
+        };
+      }
+    }
+
     // Generic summary fallback when consented
     return {
-      reply: 'Personal summary (' + context.asOfDate + '): Total Money Received is ' + fmt(context.totals.totalIncome) + ', Total Money Spent is ' + fmt(context.totals.totalExpenses) + ', Cash Balance is ' + fmt(context.totals.cashBalance) + ', and Unallocated Available Balance is ' + fmt(context.totals.unallocatedBalance) + '. Try asking about your top spending category, this month’s expenses, budgets, or savings goals.',
+      reply: 'Recorded summary (' + context.asOfDate + '): Total Money Received is ' + fmt(context.totals.totalIncome) + ', Total Money Spent is ' + fmt(context.totals.totalExpenses) + ', Cash Balance is ' + fmt(context.totals.cashBalance) + ', and Unallocated Available Balance is ' + fmt(context.totals.unallocatedBalance) + '. Ask about a specific category, monthly comparison, budget, or savings goal for more detail.',
       provider: 'local'
     };
   }
@@ -170,6 +288,7 @@
     var question = (options && options.question) || '';
     var state = options && options.state;
     var calc = options && options.calc;
+    var insightsModule = options && options.insights;
     var consentGranted = Boolean(options && options.consentGranted);
     var useGemini = Boolean(options && options.useGemini);
     var history = (options && options.history) || [];
@@ -179,7 +298,7 @@
       return { ok: false, error: 'Please enter a question before sending.' };
     }
 
-    var context = consentGranted ? buildMinimalContext(state, calc) : null;
+    var context = consentGranted ? buildMinimalContext(state, calc, null, question, insightsModule) : null;
 
     if (useGemini && fetchFn) {
       try {
@@ -196,7 +315,6 @@
         if (res.ok && data && data.reply) {
           return { ok: true, reply: data.reply, provider: 'gemini' };
         }
-        // Graceful fallback when Gemini is not configured or unavailable
         var localRes = answerLocally(question, context, calc);
         return {
           ok: true,
@@ -221,6 +339,7 @@
 
   var api = {
     SUGGESTED_QUESTIONS: SUGGESTED_QUESTIONS,
+    selectRelevantTransactions: selectRelevantTransactions,
     buildMinimalContext: buildMinimalContext,
     answerLocally: answerLocally,
     askAssistant: askAssistant

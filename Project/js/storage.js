@@ -13,6 +13,8 @@
   var VALID_THEMES = ['light', 'dark'];
   var VALID_CURRENCIES = ['INR', 'USD', 'EUR', 'GBP'];
 
+  var VALID_CHALLENGE_STATUSES = ['suggested', 'active', 'completed', 'dismissed'];
+
   function createEmptyState() {
     return {
       version: SCHEMA_VERSION,
@@ -20,6 +22,8 @@
       savingsGoals: [],
       savingsContributions: [],
       budgets: [],
+      milestones: [],
+      challenges: [],
       preferences: {
         theme: 'light',
         currency: 'INR',
@@ -169,6 +173,51 @@
       });
     }
 
+    if (Array.isArray(raw.milestones)) {
+      var seenMilestone = {};
+      raw.milestones.forEach(function (m) {
+        if (!m || typeof m !== 'object') return;
+        var mKey = m.goalId + '::' + m.key;
+        if (typeof m.id === 'string' && m.id && typeof m.goalId === 'string' && goalIds[m.goalId] && typeof m.key === 'string' && !seenMilestone[mKey]) {
+          seenMilestone[mKey] = true;
+          base.milestones.push({
+            id: m.id,
+            goalId: m.goalId,
+            key: m.key,
+            label: typeof m.label === 'string' ? m.label.slice(0, 100) : m.key,
+            achievedDate: isValidDateString(m.achievedDate) ? m.achievedDate : getLocalTodayISO(),
+            celebrated: Boolean(m.celebrated)
+          });
+        }
+      });
+    }
+
+    if (Array.isArray(raw.challenges)) {
+      var seenChallenge = {};
+      raw.challenges.forEach(function (ch) {
+        if (!ch || typeof ch !== 'object') return;
+        if (typeof ch.id !== 'string' || !ch.id || seenChallenge[ch.id]) return;
+        if (typeof ch.title !== 'string' || !ch.title.trim()) return;
+        if (VALID_CHALLENGE_STATUSES.indexOf(ch.status) === -1) return;
+        seenChallenge[ch.id] = true;
+        base.challenges.push({
+          id: ch.id,
+          templateKey: typeof ch.templateKey === 'string' ? ch.templateKey : ch.id,
+          title: ch.title.trim().slice(0, 100),
+          description: typeof ch.description === 'string' ? ch.description.trim().slice(0, 240) : '',
+          type: typeof ch.type === 'string' ? ch.type : 'habit',
+          targetAmount: Number.isFinite(Number(ch.targetAmount)) && Number(ch.targetAmount) > 0 ? Math.round(Number(ch.targetAmount) * 100) / 100 : 0,
+          progressAmount: Number.isFinite(Number(ch.progressAmount)) && Number(ch.progressAmount) >= 0 ? Math.round(Number(ch.progressAmount) * 100) / 100 : 0,
+          targetDays: Number.isFinite(Number(ch.targetDays)) && Number(ch.targetDays) > 0 ? Math.round(Number(ch.targetDays)) : 7,
+          targetCategory: typeof ch.targetCategory === 'string' ? ch.targetCategory : '',
+          goalId: typeof ch.goalId === 'string' && goalIds[ch.goalId] ? ch.goalId : '',
+          status: ch.status,
+          acceptedDate: isValidDateString(ch.acceptedDate) ? ch.acceptedDate : '',
+          completedDate: isValidDateString(ch.completedDate) ? ch.completedDate : ''
+        });
+      });
+    }
+
     if (raw.preferences && typeof raw.preferences === 'object') {
       if (VALID_THEMES.indexOf(raw.preferences.theme) !== -1) {
         base.preferences.theme = raw.preferences.theme;
@@ -238,7 +287,9 @@
         transactions: sanitized.state.transactions.length,
         goals: sanitized.state.savingsGoals.length,
         contributions: sanitized.state.savingsContributions.length,
-        budgets: sanitized.state.budgets.length
+        budgets: sanitized.state.budgets.length,
+        milestones: sanitized.state.milestones.length,
+        challenges: sanitized.state.challenges.length
       }
     };
   }

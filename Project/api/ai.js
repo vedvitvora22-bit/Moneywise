@@ -65,7 +65,7 @@ module.exports = async function handler(req, res) {
   }
 
   const contextBlock = body.context && typeof body.context === 'object'
-    ? 'User-consented financial summary (read-only):\n' + JSON.stringify(body.context).slice(0, 3500)
+    ? 'User-consented financial summary & relevant records (read-only):\n' + JSON.stringify(body.context).slice(0, 6500)
     : 'No personal financial context was shared by the user.';
 
   const history = Array.isArray(body.history) ? body.history.slice(-6) : [];

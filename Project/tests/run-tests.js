@@ -6,6 +6,7 @@ var path = require('path');
 var Storage = require('../js/storage.js');
 var Calc = require('../js/calculations.js');
 var Insights = require('../js/insights.js');
+var Challenges = require('../js/challenges.js');
 var AI = require('../js/ai.js');
 var apiHandler = require('../api/ai.js');
 
@@ -286,6 +287,130 @@ test('Serverless api/ai.js returns 503 when GEMINI_API_KEY is missing and no sec
     var content = fs.readFileSync(path.join(jsDir, file), 'utf8');
     assert.strictEqual(content.indexOf('GEMINI_API_KEY'), -1, file + ' must not reference GEMINI_API_KEY');
   });
+});
+
+// 10. AI relevant record retrieval, large-history bounding, historical comparisons & empty data
+test('AI retrieves relevant transactions, monthly/yearly history, insights, and handles empty data', async function () {
+  var empty = Storage.createEmptyState();
+  var emptyRes = await AI.askAssistant({
+    question: 'Compare my spending this month vs last month.',
+    state: empty,
+    calc: Calc,
+    insights: Insights,
+    consentGranted: true,
+    useGemini: false
+  });
+  assert.strictEqual(emptyRes.ok, true);
+  assert.ok(emptyRes.reply.indexOf('not available') !== -1);
+
+  // Large history (> 40 transactions) is bounded to 25 relevant transactions
+  var bigState = Storage.createSampleData('2026-12-06');
+  for (var i = 0; i < 35; i++) {
+    bigState.transactions.push({
+      id: 'bulk_' + i,
+      date: '2026-11-15',
+      type: 'out',
+      amount: 20,
+      category: 'Other',
+      note: 'Misc item ' + i
+    });
+  }
+  bigState.transactions.push({
+    id: 'match_coffee',
+    date: '2026-10-05',
+    type: 'out',
+    amount: 180,
+    category: 'Food',
+    note: 'Specialty coffee beans'
+  });
+
+  var ctxObj = AI.buildMinimalContext(bigState, Calc, '2026-12-06', 'How much did I spend on coffee?', Insights);
+  assert.strictEqual(ctxObj.relevantTransactions.length, 25);
+  assert.ok(ctxObj.relevantTransactions.some(function (t) { return t.note === 'Specialty coffee beans'; }));
+  assert.ok(ctxObj.monthlyHistory.length >= 2);
+  assert.ok(ctxObj.yearlyHistory.length >= 1);
+  assert.ok(ctxObj.recentContributions.length >= 1);
+  assert.ok(ctxObj.insights.length >= 1);
+
+  var cmpRes = await AI.askAssistant({
+    question: 'Compare my spending this month vs last month.',
+    state: bigState,
+    calc: Calc,
+    insights: Insights,
+    consentGranted: true,
+    useGemini: false
+  });
+  assert.strictEqual(cmpRes.ok, true);
+  assert.ok(cmpRes.reply.indexOf('Recorded comparison') !== -1);
+});
+
+// 11. Savings milestones detection, duplicate prevention, and recalculation after edit/delete
+test('Milestones detect thresholds, prevent duplicates, and recalculate after edits/deletions', function () {
+  var state = Storage.createEmptyState();
+  state.transactions.push({ id: 't1', date: '2026-12-01', type: 'in', amount: 5000, category: 'Pocket Money', note: '' });
+  state.savingsGoals.push({ id: 'g1', name: 'Laptop', targetAmount: 1000, targetDate: '2026-12-30', description: '' });
+  state.savingsContributions.push({ id: 'c1', goalId: 'g1', amount: 300, date: '2026-12-02', note: 'Start' });
+
+  // First reconciliation: earns first, pct_10, pct_25
+  var r1 = Calc.reconcileMilestones(state, '2026-12-06');
+  state.milestones = r1.milestones;
+  assert.strictEqual(r1.newlyEarned.length, 3);
+  assert.ok(state.milestones.some(function (m) { return m.key === 'first'; }));
+  assert.ok(state.milestones.some(function (m) { return m.key === 'pct_25'; }));
+
+  // Mark celebrated & reconcile again: no duplicates or re-triggering
+  state.milestones = state.milestones.map(function (m) { return Object.assign({}, m, { celebrated: true }); });
+  var r2 = Calc.reconcileMilestones(state, '2026-12-06');
+  assert.strictEqual(r2.newlyEarned.length, 0);
+  assert.strictEqual(r2.milestones.length, 3);
+  assert.strictEqual(r2.milestones[0].celebrated, true);
+
+  // Edit contribution down to 50 (5%): pct_10 and pct_25 must be removed
+  state.savingsContributions[0].amount = 50;
+  var r3 = Calc.reconcileMilestones(state, '2026-12-06');
+  state.milestones = r3.milestones;
+  assert.strictEqual(state.milestones.length, 1);
+  assert.strictEqual(state.milestones[0].key, 'first');
+
+  // Delete contribution: all milestones removed
+  state.savingsContributions = [];
+  var r4 = Calc.reconcileMilestones(state, '2026-12-06');
+  assert.strictEqual(r4.milestones.length, 0);
+});
+
+// 12. Smart savings challenges generation, completion, duplicate prevention, and localStorage persistence
+test('Smart challenges generate realistic suggestions, prevent duplicates, and persist across reload', function () {
+  var store = makeMockStorage();
+  var state = Storage.createSampleData('2026-12-06');
+  var rMs = Calc.reconcileMilestones(state, '2026-12-06');
+  state.milestones = rMs.milestones;
+
+  var suggestions = Challenges.buildSuggestedChallenges(state, Calc, '2026-12-06');
+  assert.ok(suggestions.length >= 2);
+  var goalCh = suggestions.find(function (c) { return c.type === 'goal_contribution'; });
+  assert.ok(goalCh);
+
+  // Accept challenge
+  state.challenges.push(Object.assign({}, goalCh, {
+    id: Storage.generateId('ch'),
+    status: 'active',
+    acceptedDate: '2026-12-06'
+  }));
+
+  // Accepted challenge should not be suggested again
+  var nextSuggestions = Challenges.buildSuggestedChallenges(state, Calc, '2026-12-06');
+  assert.strictEqual(nextSuggestions.some(function (c) { return c.templateKey === goalCh.templateKey; }), false);
+
+  // Complete challenge & persist
+  state.challenges[0].status = 'completed';
+  state.challenges[0].completedDate = '2026-12-06';
+  Storage.saveState(state, store);
+
+  // Reload from localStorage and verify milestones + challenges persist
+  var reloaded = Storage.loadState(store);
+  assert.strictEqual(reloaded.state.challenges.length, 1);
+  assert.strictEqual(reloaded.state.challenges[0].status, 'completed');
+  assert.strictEqual(reloaded.state.milestones.length, rMs.milestones.length);
 });
 
 Promise.all(asyncTests.map(function (t) {

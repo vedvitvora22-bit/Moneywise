@@ -512,8 +512,31 @@
       ])
     ]));
 
+    // New Milestone Celebration Banner (shown once per newly earned milestone)
+    var uncelebrated = (state.milestones || []).filter(function (ms) { return !ms.celebrated; });
+    if (uncelebrated.length > 0) {
+      var goalLookup = {};
+      state.savingsGoals.forEach(function (g) { goalLookup[g.id] = g.name; });
+      var latestMs = uncelebrated[uncelebrated.length - 1];
+      container.appendChild(el('div', { className: 'milestone-banner' }, [
+        el('div', { style: 'display:flex;align-items:center;gap:10px;' }, [
+          icon('award'),
+          el('div', null, [
+            el('strong', { text: 'Milestone unlocked: ' + latestMs.label }),
+            el('div', { style: 'font-size:0.82rem;color:var(--text-secondary);', text: (goalLookup[latestMs.goalId] || 'Savings Goal') + ' · Achieved on ' + latestMs.achievedDate + (uncelebrated.length > 1 ? ' (+' + (uncelebrated.length - 1) + ' more)' : '') })
+          ])
+        ]),
+        el('button', {
+          type: 'button',
+          className: 'btn btn-secondary btn-sm',
+          text: 'Dismiss',
+          onClick: ctx.actions.acknowledgeMilestones
+        })
+      ]));
+    }
+
     if (state.savingsGoals.length === 0) {
-      container.appendChild(el('div', { className: 'card' }, [
+      container.appendChild(el('div', { className: 'card', style: 'margin-bottom:20px;' }, [
         emptyState(
           'target',
           'No savings goals yet',
@@ -521,66 +544,179 @@
           el('button', { type: 'button', className: 'btn btn-primary', onClick: function () { ctx.actions.openGoalModal(null); } }, [icon('plus'), 'Create First Goal'])
         )
       ]));
-      return { node: container, afterMount: null };
+    } else {
+      var grid = el('div', { className: 'goals-grid', style: 'margin-bottom:20px;' });
+      state.savingsGoals.forEach(function (goal) {
+        var m = calc.computeGoalMetrics(goal, state.savingsContributions);
+        var goalMilestones = (state.milestones || []).filter(function (ms) { return ms.goalId === goal.id; });
+        var statusVariant = m.status === 'completed' ? 'success'
+          : m.status === 'overdue' ? 'danger'
+          : m.status === 'at_risk' ? 'warning'
+          : 'info';
+
+        var deadlineText = m.remaining <= 0
+          ? 'Completed'
+          : m.daysRemaining < 0
+          ? Math.abs(m.daysRemaining) + 'd overdue'
+          : m.daysRemaining === 0
+          ? 'Due today'
+          : m.daysRemaining + ' days left';
+
+        var msChips = goalMilestones.length > 0
+          ? el('div', { className: 'milestone-chips' }, goalMilestones.map(function (ms) {
+            return badge(ms.label + ' (' + ms.achievedDate + ')', 'success');
+          }))
+          : null;
+
+        var card = el('div', { className: 'card goal-card' }, [
+          el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:10px;' }, [
+            el('div', null, [
+              el('h3', { className: 'card-title', text: goal.name }),
+              goal.description ? el('p', { className: 'card-subtitle', text: goal.description }) : null
+            ]),
+            badge(m.statusLabel, statusVariant)
+          ]),
+          el('div', null, [
+            el('div', { style: 'display:flex;justify-content:space-between;font-size:0.86rem;margin-bottom:6px;' }, [
+              el('strong', { text: calc.formatCurrency(m.accumulated, currency) + ' saved' }),
+              el('span', { style: 'color:var(--text-secondary);', text: m.percentage + '% of ' + calc.formatCurrency(m.targetAmount, currency) })
+            ]),
+            el('div', { className: 'progress-track' }, el('div', {
+              className: 'progress-fill ' + (m.status === 'overdue' ? 'danger' : m.status === 'at_risk' ? 'warning' : ''),
+              style: 'width:' + m.percentage + '%'
+            }))
+          ]),
+          el('div', { className: 'goal-metrics' }, [
+            el('div', null, [el('span', { text: 'Remaining' }), el('strong', { text: calc.formatCurrency(m.remaining, currency) })]),
+            el('div', null, [el('span', { text: 'Daily / Weekly' }), el('strong', { text: calc.formatCurrency(m.requiredDaily, currency) + ' / ' + calc.formatCurrency(m.requiredWeekly, currency) })]),
+            el('div', null, [el('span', { text: 'Target (' + goal.targetDate + ')' }), el('strong', { text: deadlineText })])
+          ]),
+          msChips,
+          el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;' }, [
+            el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;' }, [
+              el('button', {
+                type: 'button',
+                className: 'btn btn-primary btn-sm',
+                disabled: m.remaining <= 0,
+                onClick: function () { ctx.actions.openContributionModal(goal); }
+              }, [icon('plus-circle'), m.remaining <= 0 ? 'Goal Funded' : 'Add Contribution']),
+              el('button', {
+                type: 'button',
+                className: 'btn btn-secondary btn-sm',
+                text: 'History',
+                onClick: function () { ctx.actions.openContributionsHistoryModal(goal); }
+              })
+            ]),
+            el('div', { style: 'display:flex;gap:6px;' }, [
+              el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Edit', onClick: function () { ctx.actions.openGoalModal(goal); } }),
+              el('button', { type: 'button', className: 'btn btn-danger btn-sm', text: 'Delete', onClick: function () { ctx.actions.deleteGoal(goal); } })
+            ])
+          ])
+        ]);
+        grid.appendChild(card);
+      });
+
+      container.appendChild(grid);
     }
 
-    var grid = el('div', { className: 'goals-grid' });
-    state.savingsGoals.forEach(function (goal) {
-      var m = calc.computeGoalMetrics(goal, state.savingsContributions);
-      var statusVariant = m.status === 'completed' ? 'success'
-        : m.status === 'overdue' ? 'danger'
-        : m.status === 'at_risk' ? 'warning'
-        : 'info';
-
-      var deadlineText = m.remaining <= 0
-        ? 'Completed'
-        : m.daysRemaining < 0
-        ? Math.abs(m.daysRemaining) + 'd overdue'
-        : m.daysRemaining === 0
-        ? 'Due today'
-        : m.daysRemaining + ' days left';
-
-      var card = el('div', { className: 'card goal-card' }, [
-        el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:10px;' }, [
+    // Milestone Achievements Section
+    var allMilestones = state.milestones || [];
+    if (allMilestones.length > 0) {
+      var goalNames = {};
+      state.savingsGoals.forEach(function (g) { goalNames[g.id] = g.name; });
+      var msCard = el('div', { className: 'card', style: 'margin-bottom:20px;' }, [
+        el('div', { className: 'card-header' }, [
           el('div', null, [
-            el('h3', { className: 'card-title', text: goal.name }),
-            goal.description ? el('p', { className: 'card-subtitle', text: goal.description }) : null
+            el('h2', { className: 'card-title', text: 'Milestone Achievements' }),
+            el('p', { className: 'card-subtitle', text: 'Automatically tracked from your savings contributions' })
           ]),
-          badge(m.statusLabel, statusVariant)
+          badge(allMilestones.length + ' earned', 'success')
         ]),
-        el('div', null, [
-          el('div', { style: 'display:flex;justify-content:space-between;font-size:0.86rem;margin-bottom:6px;' }, [
-            el('strong', { text: calc.formatCurrency(m.accumulated, currency) + ' saved' }),
-            el('span', { style: 'color:var(--text-secondary);', text: m.percentage + '% of ' + calc.formatCurrency(m.targetAmount, currency) })
-          ]),
-          el('div', { className: 'progress-track' }, el('div', {
-            className: 'progress-fill ' + (m.status === 'overdue' ? 'danger' : m.status === 'at_risk' ? 'warning' : ''),
-            style: 'width:' + m.percentage + '%'
-          }))
-        ]),
-        el('div', { className: 'goal-metrics' }, [
-          el('div', null, [el('span', { text: 'Remaining' }), el('strong', { text: calc.formatCurrency(m.remaining, currency) })]),
-          el('div', null, [el('span', { text: 'Daily / Weekly' }), el('strong', { text: calc.formatCurrency(m.requiredDaily, currency) + ' / ' + calc.formatCurrency(m.requiredWeekly, currency) })]),
-          el('div', null, [el('span', { text: 'Target (' + goal.targetDate + ')' }), el('strong', { text: deadlineText })])
-        ]),
-        m.milestone ? el('div', { style: 'font-size:0.82rem;color:var(--success);font-weight:500;', text: m.milestone }) : null,
-        el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;' }, [
-          el('button', {
-            type: 'button',
-            className: 'btn btn-primary btn-sm',
-            disabled: m.remaining <= 0,
-            onClick: function () { ctx.actions.openContributionModal(goal); }
-          }, [icon('plus-circle'), m.remaining <= 0 ? 'Goal Funded' : 'Add Contribution']),
-          el('div', { style: 'display:flex;gap:6px;' }, [
-            el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Edit', onClick: function () { ctx.actions.openGoalModal(goal); } }),
-            el('button', { type: 'button', className: 'btn btn-danger btn-sm', text: 'Delete', onClick: function () { ctx.actions.deleteGoal(goal); } })
-          ])
-        ])
+        el('div', { className: 'milestone-list' }, allMilestones.slice().reverse().map(function (ms) {
+          return el('div', { className: 'milestone-item' }, [
+            el('span', { style: 'color:var(--success);margin-top:2px;' }, icon('award')),
+            el('div', null, [
+              el('strong', { style: 'font-size:0.9rem;', text: ms.label }),
+              el('div', { style: 'font-size:0.8rem;color:var(--text-secondary);', text: (goalNames[ms.goalId] || 'Goal') + ' · ' + ms.achievedDate })
+            ])
+          ]);
+        }))
       ]);
-      grid.appendChild(card);
-    });
+      container.appendChild(msCard);
+    }
 
-    container.appendChild(grid);
+    // Smart Savings Challenges Section
+    var challenges = state.challenges || [];
+    var activeChallenges = challenges.filter(function (c) { return c.status === 'active'; });
+    var completedChallenges = challenges.filter(function (c) { return c.status === 'completed'; });
+    var suggestedChallenges = ctx.challenges ? ctx.challenges.buildSuggestedChallenges(state, calc) : [];
+
+    var chCard = el('div', { className: 'card' }, [
+      el('div', { className: 'card-header' }, [
+        el('div', null, [
+          el('h2', { className: 'card-title', text: 'Smart Savings Challenges' }),
+          el('p', { className: 'card-subtitle', text: 'Voluntary, realistic weekly habits tailored to your activity' })
+        ]),
+        badge(activeChallenges.length + ' active · ' + completedChallenges.length + ' done', 'info')
+      ])
+    ]);
+
+    if (activeChallenges.length === 0 && suggestedChallenges.length === 0 && completedChallenges.length === 0) {
+      chCard.appendChild(emptyState('sparkles', 'No challenges right now', 'Add a transaction or savings goal to see tailored voluntary challenges.'));
+    } else {
+      var chGrid = el('div', { className: 'challenge-grid' });
+
+      activeChallenges.forEach(function (ch) {
+        var prog = ctx.challenges.computeChallengeProgress(ch, state, calc);
+        chGrid.appendChild(el('div', { className: 'challenge-card' }, [
+          el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;' }, [
+            el('strong', { style: 'font-size:0.92rem;', text: ch.title }),
+            badge('Active', 'info')
+          ]),
+          el('p', { style: 'margin:0;font-size:0.82rem;color:var(--text-secondary);', text: ch.description }),
+          el('div', null, [
+            el('div', { style: 'display:flex;justify-content:space-between;font-size:0.78rem;color:var(--text-muted);margin-bottom:4px;' }, [
+              el('span', { text: ch.type === 'goal_contribution' ? calc.formatCurrency(prog.current, currency) + ' / ' + calc.formatCurrency(prog.target, currency) : prog.current + ' / ' + prog.target }),
+              el('span', { text: prog.percentage + '%' })
+            ]),
+            el('div', { className: 'progress-track' }, el('div', { className: 'progress-fill', style: 'width:' + prog.percentage + '%' }))
+          ]),
+          el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;' }, [
+            el('button', { type: 'button', className: 'btn btn-primary btn-sm', text: 'Mark Complete', onClick: function () { ctx.actions.completeChallenge(ch.id); } }),
+            ch.targetAmount > 0 ? el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Adjust Target', onClick: function () { ctx.actions.openChallengeTargetModal(ch); } }) : null,
+            el('button', { type: 'button', className: 'btn btn-ghost btn-sm', text: 'Dismiss', onClick: function () { ctx.actions.dismissChallenge(ch); } })
+          ])
+        ]));
+      });
+
+      suggestedChallenges.forEach(function (ch) {
+        chGrid.appendChild(el('div', { className: 'challenge-card' }, [
+          el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;' }, [
+            el('strong', { style: 'font-size:0.92rem;', text: ch.title }),
+            badge('Suggested', 'neutral')
+          ]),
+          el('p', { style: 'margin:0;font-size:0.82rem;color:var(--text-secondary);', text: ch.description }),
+          el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;' }, [
+            el('button', { type: 'button', className: 'btn btn-primary btn-sm', text: 'Accept Challenge', onClick: function () { ctx.actions.acceptChallenge(ch); } }),
+            el('button', { type: 'button', className: 'btn btn-ghost btn-sm', text: 'Dismiss', onClick: function () { ctx.actions.dismissChallenge(ch); } })
+          ])
+        ]));
+      });
+
+      completedChallenges.slice(-2).forEach(function (ch) {
+        chGrid.appendChild(el('div', { className: 'challenge-card' }, [
+          el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;' }, [
+            el('strong', { style: 'font-size:0.92rem;', text: ch.title }),
+            badge('Completed', 'success')
+          ]),
+          el('p', { style: 'margin:0;font-size:0.8rem;color:var(--text-muted);', text: 'Completed on ' + (ch.completedDate || calc.getTodayISO()) })
+        ]));
+      });
+
+      chCard.appendChild(chGrid);
+    }
+
+    container.appendChild(chCard);
     return { node: container, afterMount: null };
   }
 
@@ -881,7 +1017,7 @@
         el('p', {
           style: 'margin:0;font-size:0.78rem;color:var(--text-muted);',
           text: aiState.consentGranted
-            ? 'Consent granted: Only a minimal read-only summary (totals, category totals, goals, and budgets—no passwords or bank details) is included when you send a message. If Gemini AI is enabled, external AI processes that summary without storing chat history.'
+            ? 'Consent granted: Only relevant read-only records (totals, category/monthly/yearly history, matching transactions, goals, budgets, and insights—no passwords or bank details) are included when you ask a question. Revoking consent clears this conversation.'
             : 'Privacy default: Personal financial figures are NOT shared. Turn on the consent toggle above if you want personalised answers; otherwise, MoneyWise AI answers general questions and app guidance.'
         })
       ])

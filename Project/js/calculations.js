@@ -174,6 +174,87 @@
       });
   }
 
+  function computeYearlyTrends(transactions) {
+    var yearMap = {};
+    (transactions || []).forEach(function (tx) {
+      var yr = tx.date.slice(0, 4);
+      if (!yearMap[yr]) {
+        yearMap[yr] = { year: yr, income: 0, expenses: 0 };
+      }
+      if (tx.type === 'in') yearMap[yr].income = round2(yearMap[yr].income + Number(tx.amount));
+      else if (tx.type === 'out') yearMap[yr].expenses = round2(yearMap[yr].expenses + Number(tx.amount));
+    });
+    return Object.keys(yearMap)
+      .sort()
+      .map(function (y) {
+        return yearMap[y];
+      });
+  }
+
+  var MILESTONE_DEFINITIONS = [
+    { key: 'first', label: 'First contribution', test: function (m, count) { return count >= 1 && m.accumulated > 0; } },
+    { key: 'pct_10', label: '10% of goal completed', test: function (m) { return m.percentage >= 10; } },
+    { key: 'pct_25', label: '25% completed', test: function (m) { return m.percentage >= 25; } },
+    { key: 'pct_50', label: '50% completed', test: function (m) { return m.percentage >= 50; } },
+    { key: 'pct_75', label: '75% completed', test: function (m) { return m.percentage >= 75; } },
+    { key: 'pct_100', label: 'Goal achieved', test: function (m) { return m.percentage >= 100; } }
+  ];
+
+  function reconcileMilestones(state, todayISO) {
+    var today = todayISO || getTodayISO();
+    var goals = state.savingsGoals || [];
+    var contribs = state.savingsContributions || [];
+    var existing = Array.isArray(state.milestones) ? state.milestones : [];
+
+    var existingMap = {};
+    existing.forEach(function (ms) {
+      existingMap[ms.goalId + '::' + ms.key] = ms;
+    });
+
+    var nextMilestones = [];
+    var newlyEarned = [];
+
+    goals.forEach(function (goal) {
+      var goalContribs = contribs.filter(function (c) { return c.goalId === goal.id; });
+      var metrics = computeGoalMetrics(goal, contribs, today);
+      var latestContribDate = goalContribs.length > 0
+        ? goalContribs.map(function (c) { return c.date; }).sort().pop()
+        : today;
+
+      MILESTONE_DEFINITIONS.forEach(function (def) {
+        if (!def.test(metrics, goalContribs.length)) return;
+        var compositeKey = goal.id + '::' + def.key;
+        var prev = existingMap[compositeKey];
+        if (prev) {
+          nextMilestones.push({
+            id: prev.id,
+            goalId: goal.id,
+            key: def.key,
+            label: def.label,
+            achievedDate: prev.achievedDate,
+            celebrated: Boolean(prev.celebrated)
+          });
+        } else {
+          var created = {
+            id: 'ms_' + goal.id + '_' + def.key,
+            goalId: goal.id,
+            key: def.key,
+            label: def.label,
+            achievedDate: latestContribDate,
+            celebrated: false
+          };
+          nextMilestones.push(created);
+          newlyEarned.push(created);
+        }
+      });
+    });
+
+    return {
+      milestones: nextMilestones,
+      newlyEarned: newlyEarned
+    };
+  }
+
   function filterTransactions(transactions, filters) {
     var f = filters || {};
     var search = (f.search || '').trim().toLowerCase();
@@ -255,6 +336,9 @@
     computeGoalMetrics: computeGoalMetrics,
     computeCategorySpending: computeCategorySpending,
     computeMonthlyTrends: computeMonthlyTrends,
+    computeYearlyTrends: computeYearlyTrends,
+    MILESTONE_DEFINITIONS: MILESTONE_DEFINITIONS,
+    reconcileMilestones: reconcileMilestones,
     filterTransactions: filterTransactions,
     computeBudgetsProgress: computeBudgetsProgress,
     formatCurrency: formatCurrency

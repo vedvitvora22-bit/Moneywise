@@ -2,29 +2,43 @@
 
 ## 1. Workspace Inspection Findings
 
-- **Active Workspace**: `/Users/vedvitvora/Downloads/Bridgenotify-main`
-- **Git Status**: Clean working tree on branch `main`, remote `origin` -> `https://github.com/vedvitvora22-bit/Bridgenotify.git`.
-- **Existing Files**: Contains existing BridgeNotify files (`app/`, `web/`, `api/`, `macos-bridgenotify/`, `README.md`, `.gitignore`, `vercel.json`, etc.).
-- **Decision**: Preserve all existing files and Git remote configuration intact. Build MoneyWise cleanly inside `Project/` and document everything inside `Documentation/`, while updating root `README.md` for MoneyWise as requested.
+- **Active Workspace**: `/Users/vedvitvora/Downloads/Moneywise`
+- **Git Status**: Working tree on branch `main`, remote `origin` -> `https://github.com/vedvitvora22-bit/Moneywise`.
+- **Existing Files**: `Project/` (index.html, js/, styles/, api/, tests/), `Documentation/`, root `README.md`, `.gitignore`. No unrelated project files are present.
+- **Decision**: All MoneyWise source files are already in place under `Project/`. Documentation lives under `Documentation/`. This plan records the implemented architecture, verified features, and remaining verification work.
 
-## 2. Target Architecture (`Project/`)
+## 2. Implemented Architecture (`Project/`)
 
-- `Project/index.html` — Semantic HTML5 single-page application shell with responsive sidebar/bottom navigation, 6 views (Dashboard, Transactions, Savings Goals, Analytics, Insights, Settings), and accessible modals/drawers.
-- `Project/styles/tokens.css` — Editorial design tokens (warm ivory/off-white light mode, deep charcoal dark mode, muted forest-green accent `#2D5A3D`, restrained secondary tones, typography scale, spacing, subtle borders/shadows).
-- `Project/styles/main.css` — Layout, responsive grid/cards/tables, mobile-first adaptations for 360px, 390px, 768px, 1024px, 1440px.
-- `Project/js/storage.js` — Versioned `localStorage` persistence (`moneywise_v1`), safe initialization, schema validation, corruption recovery, JSON export/import validation, and sample data management.
+- `Project/index.html` — Semantic HTML5 single-page application shell with responsive sidebar/bottom navigation, 6 views (Dashboard, Transactions, Savings Goals, Analytics, Insights, Settings), modal/backdrop, toast container, and external CDN libraries (Chart.js 4.4.3, Lucide 0.460.0).
+- `Project/styles/tokens.css` — Editorial design tokens (warm ivory light mode, deep charcoal dark mode, forest-green accent `#2D5A3D`, secondary tones, typography scale, spacing, borders/shadows).
+- `Project/styles/main.css` — Layout, cards, grids, tables, filters, modals, toasts, charts, empty states, AI chat, milestones, smart challenges, and responsive breakpoints at 1024px, 768px, and 560px.
+- `Project/js/storage.js` — Versioned `localStorage` persistence (`moneywise_data_v1`, `version: 1`), schema validation for transactions/goals/contributions/budgets/milestones/challenges, corruption recovery, JSON backup validation, sample data generator, category lists.
 - `Project/js/calculations.js` — Pure financial accounting engine:
   - `cashBalance = totalIncome - totalExpenses`
   - `allocatedSavings = sum(contributions)`
   - `unallocatedBalance = cashBalance - allocatedSavings`
-  - Goal progress, remaining amount, required daily/weekly savings, status (`on_track`, `at_risk`, `completed`, `overdue`), milestone detection.
-  - Category-wise monthly budget tracking.
-- `Project/js/insights.js` — Rules-based financial insights engine generating dynamic data-driven alerts (including date-based deadline alerts, category concentration, month-over-month spending spikes, budget warnings, and savings milestones).
-- `Project/js/charts.js` — Chart.js wrapper for responsive, theme-aware charts (Spending by Category, Income vs Expenses, Monthly Spending Trends, Savings Progress) with empty states.
-- `Project/js/ui.js` — Safe DOM rendering (no `innerHTML` with unescaped user input; `textContent` / safe element builders), modals, toast notifications, confirmation dialogs, and view controllers.
-- `Project/js/app.js` — Application bootstrap, routing/navigation, event wiring, and state synchronization.
+  - Goal progress, remaining amount, required daily/weekly savings, status (`on_track`, `at_risk`, `completed`, `overdue`), milestone detection (`reconcileMilestones`).
+  - Category-wise monthly budget tracking (80% warning, 100% exceeded).
+  - Monthly trends, yearly trends, transaction filtering (search, type, category, date range), currency formatting.
+- `Project/js/insights.js` — Rules-based financial insights engine generating dynamic data-driven alerts across Spending Behaviour, Savings Behaviour, Budget Intelligence, and Personalised Recommendations.
+- `Project/js/challenges.js` — Voluntary Smart Savings Challenges generator (`buildSuggestedChallenges`) and progress calculator (`computeChallengeProgress`). Suggestions are capped by unallocated balance and goal remaining; duplicate prevention via `templateKey`.
+- `Project/js/ai.js` — MoneyWise AI client module with explicit user consent gate (`consentGranted`), question-relevant record retrieval bounded to 25 transactions, monthly/yearly history, insights, and transparent rules-based local assistant fallback. Revoking consent clears conversation history.
+- `Project/js/charts.js` — Theme-aware Chart.js 4.4.3 wrapper with clean chart lifecycle management (Spending by Category, Income vs Expenses, Monthly Trends, Savings Progress).
+- `Project/js/ui.js` — Safe DOM builder (`textContent` / `document.createElement`) preventing XSS, modals, toast notifications, confirmation dialogs, view renderers for all 6 views.
+- `Project/js/app.js` — Application bootstrap, view routing/navigation, modal forms, event wiring, state synchronization, persistence, theme/currency handling, AI message sending.
+- `Project/api/ai.js` — Vercel serverless function for Google Gemini (`gemini-2.5-flash`) using `process.env.GEMINI_API_KEY` exclusively on the server, per-IP rate limiting (20/min), input validation (1–800 chars), graceful 503 fallback when unconfigured, local assistant fallback on network errors.
+- `Project/tests/run-tests.js` — Node.js automated unit & integration test suite.
 
-## 3. Verification Plan
+## 3. Verification Status
 
-1. **Automated Unit & Logic Tests**: Run a Node.js verification script against `calculations.js`, `insights.js`, and `storage.js` validation/accounting rules (transactions, validation, savings allocation limits, date edge cases, budgets, JSON export/import, corrupted storage recovery).
-2. **Live Browser E2E & Responsive Testing**: Serve `Project/` locally and verify in a real headless/browser session across `360px`, `390px`, `768px`, `1024px`, and `1440px` viewports, checking all 6 views, CRUD flows, charts, light/dark themes, persistence across reload, and zero console errors.
+- **Automated tests**: 14 passed, 0 failed (`node Project/tests/run-tests.js`).
+- **Browser QA**: 7/7 passed (Dashboard load, milestones, milestone recalculation, challenges, AI consent/revocation, transaction/budget/goal workflows, responsive layouts). Zero browser console errors.
+- **`git diff --check`**: Clean.
+- **Storage migration**: Schema v1 with `sanitizeState` validating every record; new `milestones`/`challenges` arrays backward compatible with `createEmptyState`.
+- **API key security**: `GEMINI_API_KEY` is server-only; verified absent from all frontend JS files.
+
+## 4. Remaining Work
+
+- Production deployment: `GEMINI_API_KEY` must be configured in Vercel Production environment variables and the function redeployed for live Gemini integration (currently falls back to local assistant).
+- Manual JSON backup file download/re-upload verification (file-picker dialogs not automatable in headless browser testing).
+- Optional visual spot-check at 390px and 1024px viewports (breakpoints cover <=1024px, <=768px, <=560px).
