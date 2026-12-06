@@ -1,0 +1,596 @@
+/**
+ * MoneyWise Application Controller
+ * Coordinates state, navigation, modals, validation, theme, and persistence.
+ */
+(function () {
+  'use strict';
+
+  var Storage = window.MoneyWiseStorage;
+  var Calc = window.MoneyWiseCalc;
+  var Insights = window.MoneyWiseInsights;
+  var AI = window.MoneyWiseAI;
+  var Charts = window.MoneyWiseCharts;
+  var UI = window.MoneyWiseUI;
+
+  var loaded = Storage.loadState();
+  var state = loaded.state;
+
+  function createWelcomeMessages() {
+    return [{
+      role: 'assistant',
+      provider: 'local',
+      text: 'Hi! I am MoneyWise AI — Your Personal Money Companion. Ask me about budgeting, how MoneyWise calculates your balances, or enable the consent toggle above if you want me to answer using your recorded MoneyWise summary.'
+    }];
+  }
+
+  var ctx = {
+    state: state,
+    storage: Storage,
+    calc: Calc,
+    insights: Insights,
+    ai: AI,
+    charts: Charts,
+    currentView: 'dashboard',
+    txFilters: { search: '', type: 'all', category: 'all', startDate: '', endDate: '' },
+    analyticsFilters: { preset: 'all', startDate: '', endDate: '', budgetMonth: Calc.getTodayISO().slice(0, 7) },
+    aiState: {
+      messages: createWelcomeMessages(),
+      consentGranted: false,
+      useGemini: true,
+      isLoading: false,
+      draft: '',
+      error: null,
+      notice: null
+    },
+    actions: {}
+  };
+
+  function persist() {
+    Storage.saveState(ctx.state);
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    var isDark = theme === 'dark';
+    var sidebarLabel = document.getElementById('sidebar-theme-label');
+    var sidebarIcon = document.getElementById('sidebar-theme-icon');
+    var mobileIcon = document.getElementById('mobile-theme-icon');
+    if (sidebarLabel) sidebarLabel.textContent = isDark ? 'Light mode' : 'Dark mode';
+    if (sidebarIcon) sidebarIcon.setAttribute('data-lucide', isDark ? 'sun' : 'moon');
+    if (mobileIcon) mobileIcon.setAttribute('data-lucide', isDark ? 'sun' : 'moon');
+    if (window.lucide) window.lucide.createIcons();
+  }
+
+  function setTheme(theme) {
+    ctx.state.preferences.theme = theme === 'dark' ? 'dark' : 'light';
+    persist();
+    applyTheme(ctx.state.preferences.theme);
+    renderCurrentView();
+  }
+
+  function setCurrency(currency) {
+    if (Storage.VALID_CURRENCIES.indexOf(currency) !== -1) {
+      ctx.state.preferences.currency = currency;
+      persist();
+      renderCurrentView();
+      UI.showToast('Currency updated to ' + currency);
+    }
+  }
+
+  function navigate(view) {
+    ctx.currentView = view;
+    document.querySelectorAll('[data-view]').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-view') === view);
+    });
+    renderCurrentView();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function renderCurrentView() {
+    var main = document.getElementById('app-main');
+    if (!main) return;
+
+    var result;
+    if (ctx.currentView === 'transactions') result = UI.renderTransactions(ctx);
+    else if (ctx.currentView === 'goals') result = UI.renderGoals(ctx);
+    else if (ctx.currentView === 'analytics') result = UI.renderAnalytics(ctx);
+    else if (ctx.currentView === 'insights') result = UI.renderInsights(ctx);
+    else if (ctx.currentView === 'ai') result = UI.renderAI(ctx);
+    else if (ctx.currentView === 'settings') result = UI.renderSettings(ctx);
+    else result = UI.renderDashboard(ctx);
+
+    main.innerHTML = '';
+    main.appendChild(result.node);
+    if (window.lucide) window.lucide.createIcons();
+    if (typeof result.afterMount === 'function') {
+      result.afterMount();
+    }
+  }
+
+  // --- Transaction Modal & Actions ---
+  function openTxModal(existingTx) {
+    var isEdit = Boolean(existingTx);
+    var el = UI.el;
+    var txType = isEdit ? existingTx.type : 'out';
+    var dateVal = isEdit ? existingTx.date : Calc.getTodayISO();
+    var amountVal = isEdit ? String(existingTx.amount) : '';
+    var catVal = isEdit ? existingTx.category : Storage.EXPENSE_CATEGORIES[0];
+    var noteVal = isEdit ? existingTx.note : '';
+
+    var dateInput = el('input', { type: 'date', className: 'input', value: dateVal, required: true });
+    var typeSelect = el('select', { className: 'select' }, [
+      el('option', { value: 'out', text: 'Money Out (Expense)', selected: txType === 'out' }),
+      el('option', { value: 'in', text: 'Money In (Income)', selected: txType === 'in' })
+    ]);
+    var catSelect = el('select', { className: 'select' });
+    var amountInput = el('input', { type: 'number', className: 'input', step: '0.01', min: '0.01', placeholder: '0.00', value: amountVal, required: true });
+    var noteInput = el('input', { type: 'text', className: 'input', maxlength: '200', placeholder: 'Optional note (e.g. Canteen lunch)', value: noteVal });
+    var errorBox = el('div', { className: 'field-error' });
+
+    function syncDatePolicy(type) {
+      if (type === 'in') {
+        dateInput.setAttribute('max', Calc.getTodayISO());
+      } else {
+        dateInput.removeAttribute('max');
+      }
+    }
+
+    function populateCats(type, selected) {
+      var list = type === 'in' ? Storage.INCOME_CATEGORIES : Storage.EXPENSE_CATEGORIES;
+      catSelect.innerHTML = '';
+      list.forEach(function (c) {
+        catSelect.appendChild(el('option', { value: c, text: c, selected: c === selected }));
+      });
+    }
+    populateCats(txType, catVal);
+    syncDatePolicy(txType);
+
+    typeSelect.addEventListener('change', function () {
+      populateCats(typeSelect.value, null);
+      syncDatePolicy(typeSelect.value);
+      errorBox.textContent = '';
+    });
+
+    var form = el('form', { className: 'form-stack', noValidate: true }, [
+      el('div', { className: 'field' }, [el('label', { text: 'Date' }), dateInput]),
+      el('div', { className: 'field' }, [el('label', { text: 'Transaction Type' }), typeSelect]),
+      el('div', { className: 'field' }, [el('label', { text: 'Category' }), catSelect]),
+      el('div', { className: 'field' }, [el('label', { text: 'Amount' }), amountInput]),
+      el('div', { className: 'field' }, [el('label', { text: 'Note (Optional)' }), noteInput]),
+      errorBox,
+      el('div', { className: 'modal-actions' }, [
+        el('button', { type: 'button', className: 'btn btn-secondary', text: 'Cancel', onClick: UI.closeModal }),
+        el('button', { type: 'submit', className: 'btn btn-primary', text: isEdit ? 'Save Changes' : 'Add Transaction' })
+      ])
+    ]);
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var payload = {
+        id: isEdit ? existingTx.id : Storage.generateId('tx'),
+        date: dateInput.value,
+        type: typeSelect.value,
+        amount: Number(amountInput.value),
+        category: catSelect.value,
+        note: noteInput.value.trim(),
+        createdAt: isEdit ? existingTx.createdAt : new Date().toISOString()
+      };
+      var err = Storage.validateTransaction(payload, Calc.getTodayISO());
+      if (err) {
+        errorBox.textContent = err;
+        return;
+      }
+      if (isEdit) {
+        ctx.state.transactions = ctx.state.transactions.map(function (t) { return t.id === payload.id ? payload : t; });
+        UI.showToast('Transaction updated.');
+      } else {
+        ctx.state.transactions.push(payload);
+        UI.showToast('Transaction added.');
+      }
+      persist();
+      UI.closeModal();
+      renderCurrentView();
+    });
+
+    UI.openModal(isEdit ? 'Edit Transaction' : 'Add Transaction', form);
+  }
+
+  function deleteTransaction(tx) {
+    UI.confirmDialog(
+      'Delete Transaction',
+      'Are you sure you want to delete this ' + tx.category + ' entry from ' + tx.date + '?',
+      'Delete',
+      function () {
+        ctx.state.transactions = ctx.state.transactions.filter(function (t) { return t.id !== tx.id; });
+        persist();
+        renderCurrentView();
+        UI.showToast('Transaction deleted.');
+      },
+      true
+    );
+  }
+
+  // --- Savings Goal Modal & Actions ---
+  function openGoalModal(existingGoal) {
+    var isEdit = Boolean(existingGoal);
+    var el = UI.el;
+    var nameInput = el('input', { type: 'text', className: 'input', maxlength: '80', placeholder: 'e.g. New Laptop', value: isEdit ? existingGoal.name : '', required: true });
+    var targetInput = el('input', { type: 'number', className: 'input', step: '0.01', min: '0.01', placeholder: '5000', value: isEdit ? String(existingGoal.targetAmount) : '', required: true });
+    var dateInput = el('input', { type: 'date', className: 'input', value: isEdit ? existingGoal.targetDate : Calc.getTodayISO(), required: true });
+    var descInput = el('textarea', { className: 'textarea', rows: '2', maxlength: '240', placeholder: 'Optional description' }, isEdit ? existingGoal.description : '');
+    var errorBox = el('div', { className: 'field-error' });
+
+    var form = el('form', { className: 'form-stack', noValidate: true }, [
+      el('div', { className: 'field' }, [el('label', { text: 'Goal Name' }), nameInput]),
+      el('div', { className: 'field' }, [el('label', { text: 'Target Amount' }), targetInput]),
+      el('div', { className: 'field' }, [el('label', { text: 'Target Date' }), dateInput]),
+      el('div', { className: 'field' }, [el('label', { text: 'Description (Optional)' }), descInput]),
+      errorBox,
+      el('div', { className: 'modal-actions' }, [
+        el('button', { type: 'button', className: 'btn btn-secondary', text: 'Cancel', onClick: UI.closeModal }),
+        el('button', { type: 'submit', className: 'btn btn-primary', text: isEdit ? 'Save Goal' : 'Create Goal' })
+      ])
+    ]);
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var payload = {
+        id: isEdit ? existingGoal.id : Storage.generateId('goal'),
+        name: nameInput.value.trim(),
+        targetAmount: Number(targetInput.value),
+        targetDate: dateInput.value,
+        description: descInput.value.trim(),
+        createdAt: isEdit ? existingGoal.createdAt : new Date().toISOString()
+      };
+      var err = Storage.validateGoal(payload);
+      if (err) {
+        errorBox.textContent = err;
+        return;
+      }
+      if (isEdit) {
+        ctx.state.savingsGoals = ctx.state.savingsGoals.map(function (g) { return g.id === payload.id ? payload : g; });
+        UI.showToast('Savings goal updated.');
+      } else {
+        ctx.state.savingsGoals.push(payload);
+        UI.showToast('Savings goal created.');
+      }
+      persist();
+      UI.closeModal();
+      renderCurrentView();
+    });
+
+    UI.openModal(isEdit ? 'Edit Savings Goal' : 'New Savings Goal', form);
+  }
+
+  function deleteGoal(goal) {
+    UI.confirmDialog(
+      'Delete Savings Goal',
+      'Deleting "' + goal.name + '" will also release its allocated contributions back to your unallocated cash balance. Continue?',
+      'Delete Goal',
+      function () {
+        ctx.state.savingsGoals = ctx.state.savingsGoals.filter(function (g) { return g.id !== goal.id; });
+        ctx.state.savingsContributions = ctx.state.savingsContributions.filter(function (c) { return c.goalId !== goal.id; });
+        persist();
+        renderCurrentView();
+        UI.showToast('Savings goal deleted.');
+      },
+      true
+    );
+  }
+
+  function openContributionModal(goal) {
+    var el = UI.el;
+    var summary = Calc.computeSummary(ctx.state);
+    var metrics = Calc.computeGoalMetrics(goal, ctx.state.savingsContributions);
+    var currency = ctx.state.preferences.currency;
+
+    var amountInput = el('input', { type: 'number', className: 'input', step: '0.01', min: '0.01', placeholder: '500', required: true });
+    var dateInput = el('input', { type: 'date', className: 'input', value: Calc.getTodayISO(), required: true });
+    var noteInput = el('input', { type: 'text', className: 'input', maxlength: '140', placeholder: 'Optional note' });
+    var errorBox = el('div', { className: 'field-error' });
+
+    var form = el('form', { className: 'form-stack', noValidate: true }, [
+      el('p', {
+        style: 'margin:0;font-size:0.86rem;color:var(--text-secondary);',
+        text: 'Available unallocated balance: ' + Calc.formatCurrency(summary.unallocatedBalance, currency) + ' · Remaining for goal: ' + Calc.formatCurrency(metrics.remaining, currency)
+      }),
+      el('div', { className: 'field' }, [el('label', { text: 'Contribution Amount' }), amountInput]),
+      el('div', { className: 'field' }, [el('label', { text: 'Date' }), dateInput]),
+      el('div', { className: 'field' }, [el('label', { text: 'Note (Optional)' }), noteInput]),
+      errorBox,
+      el('div', { className: 'modal-actions' }, [
+        el('button', { type: 'button', className: 'btn btn-secondary', text: 'Cancel', onClick: UI.closeModal }),
+        el('button', { type: 'submit', className: 'btn btn-primary', text: 'Allocate Savings' })
+      ])
+    ]);
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var amt = Number(amountInput.value);
+      var payload = {
+        id: Storage.generateId('contrib'),
+        goalId: goal.id,
+        amount: amt,
+        date: dateInput.value,
+        note: noteInput.value.trim()
+      };
+      var err = Storage.validateContribution(payload);
+      if (err) {
+        errorBox.textContent = err;
+        return;
+      }
+      if (amt > summary.unallocatedBalance) {
+        errorBox.textContent = 'Cannot allocate more than your unallocated available balance (' + Calc.formatCurrency(summary.unallocatedBalance, currency) + ').';
+        return;
+      }
+      ctx.state.savingsContributions.push(payload);
+      persist();
+      UI.closeModal();
+      renderCurrentView();
+      UI.showToast('Contribution added to ' + goal.name + '!');
+    });
+
+    UI.openModal('Contribute to ' + goal.name, form);
+  }
+
+  // --- Monthly Budget Modal & Actions ---
+  function openBudgetModal(existingBudget, defaultMonth) {
+    var isEdit = Boolean(existingBudget);
+    var el = UI.el;
+    var catSelect = el('select', { className: 'select', disabled: isEdit },
+      Storage.EXPENSE_CATEGORIES.map(function (c) {
+        return el('option', { value: c, text: c, selected: isEdit ? existingBudget.category === c : false });
+      })
+    );
+    var monthInput = el('input', { type: 'month', className: 'input', value: isEdit ? existingBudget.month : defaultMonth, disabled: isEdit, required: true });
+    var limitInput = el('input', { type: 'number', className: 'input', step: '0.01', min: '0.01', placeholder: '1500', value: isEdit ? String(existingBudget.limit) : '', required: true });
+    var errorBox = el('div', { className: 'field-error' });
+
+    var form = el('form', { className: 'form-stack', noValidate: true }, [
+      el('div', { className: 'field' }, [el('label', { text: 'Category' }), catSelect]),
+      el('div', { className: 'field' }, [el('label', { text: 'Month' }), monthInput]),
+      el('div', { className: 'field' }, [el('label', { text: 'Monthly Limit' }), limitInput]),
+      errorBox,
+      el('div', { className: 'modal-actions' }, [
+        el('button', { type: 'button', className: 'btn btn-secondary', text: 'Cancel', onClick: UI.closeModal }),
+        el('button', { type: 'submit', className: 'btn btn-primary', text: isEdit ? 'Update Budget' : 'Save Budget' })
+      ])
+    ]);
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var payload = {
+        id: isEdit ? existingBudget.id : Storage.generateId('bgt'),
+        category: catSelect.value,
+        month: monthInput.value,
+        limit: Number(limitInput.value)
+      };
+      var err = Storage.validateBudget(payload);
+      if (err) {
+        errorBox.textContent = err;
+        return;
+      }
+      if (isEdit) {
+        ctx.state.budgets = ctx.state.budgets.map(function (b) { return b.id === payload.id ? payload : b; });
+      } else {
+        var existingIdx = ctx.state.budgets.findIndex(function (b) {
+          return b.month === payload.month && b.category === payload.category;
+        });
+        if (existingIdx !== -1) {
+          ctx.state.budgets[existingIdx].limit = payload.limit;
+        } else {
+          ctx.state.budgets.push(payload);
+        }
+      }
+      persist();
+      UI.closeModal();
+      renderCurrentView();
+      UI.showToast('Monthly budget saved.');
+    });
+
+    UI.openModal(isEdit ? 'Edit Monthly Budget' : 'Set Monthly Budget', form);
+  }
+
+  function deleteBudget(budget) {
+    UI.confirmDialog(
+      'Delete Budget',
+      'Remove the ' + budget.category + ' budget for ' + budget.month + '?',
+      'Delete',
+      function () {
+        ctx.state.budgets = ctx.state.budgets.filter(function (b) { return b.id !== budget.id; });
+        persist();
+        renderCurrentView();
+        UI.showToast('Budget deleted.');
+      },
+      true
+    );
+  }
+
+  // --- Backup, Sample Data & Reset ---
+  function exportBackup() {
+    var blob = new Blob([JSON.stringify(ctx.state, null, 2)], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'moneywise-backup-' + Calc.getTodayISO() + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    UI.showToast('JSON backup downloaded.');
+  }
+
+  function handleImportFile(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var check = Storage.validateBackupPayload(reader.result);
+      if (!check.valid) {
+        UI.showToast(check.error);
+        return;
+      }
+      var s = check.summary;
+      UI.confirmDialog(
+        'Restore Backup',
+        'Valid backup found: ' + s.transactions + ' transactions, ' + s.goals + ' goals, ' + s.contributions + ' contributions, and ' + s.budgets + ' budgets. Replace your current data with this backup?',
+        'Replace & Restore',
+        function () {
+          ctx.state = check.state;
+          persist();
+          applyTheme(ctx.state.preferences.theme);
+          renderCurrentView();
+          UI.showToast('Backup restored successfully.');
+        },
+        false
+      );
+    };
+    reader.readAsText(file);
+  }
+
+  function loadSampleData() {
+    var sample = Storage.createSampleData(Calc.getTodayISO());
+    sample.preferences.theme = ctx.state.preferences.theme;
+    sample.preferences.currency = ctx.state.preferences.currency;
+    ctx.state = sample;
+    persist();
+    renderCurrentView();
+    UI.showToast('Sample data loaded.');
+  }
+
+  function removeSampleData() {
+    UI.confirmDialog(
+      'Remove Sample Data',
+      'This will clear all sample entries so you can start with a clean slate.',
+      'Remove Sample Data',
+      function () {
+        var fresh = Storage.createEmptyState();
+        fresh.preferences.theme = ctx.state.preferences.theme;
+        fresh.preferences.currency = ctx.state.preferences.currency;
+        ctx.state = fresh;
+        persist();
+        renderCurrentView();
+        UI.showToast('Sample data removed.');
+      },
+      true
+    );
+  }
+
+  function clearAllData() {
+    UI.confirmDialog(
+      'Clear All Application Data',
+      'This permanently deletes all transactions, savings goals, contributions, and budgets from this browser. Consider exporting a JSON backup first.',
+      'Clear Everything',
+      function () {
+        var fresh = Storage.createEmptyState();
+        fresh.preferences.theme = ctx.state.preferences.theme;
+        fresh.preferences.currency = ctx.state.preferences.currency;
+        ctx.state = fresh;
+        persist();
+        renderCurrentView();
+        UI.showToast('All local data cleared.');
+      },
+      true
+    );
+  }
+
+  async function sendAiMessage(rawText) {
+    var text = (rawText || '').trim();
+    if (!text) {
+      ctx.aiState.error = 'Please type a question before sending.';
+      renderCurrentView();
+      return;
+    }
+    ctx.aiState.error = null;
+    ctx.aiState.notice = null;
+    ctx.aiState.draft = '';
+    ctx.aiState.messages.push({ role: 'user', text: text });
+    ctx.aiState.isLoading = true;
+    renderCurrentView();
+
+    var history = ctx.aiState.consentGranted
+      ? ctx.aiState.messages
+        .slice(1, -1)
+        .slice(-6)
+        .map(function (m) { return { role: m.role === 'user' ? 'user' : 'model', text: m.text }; })
+      : [];
+
+    var res = await AI.askAssistant({
+      question: text,
+      state: ctx.state,
+      calc: Calc,
+      consentGranted: ctx.aiState.consentGranted,
+      useGemini: ctx.aiState.useGemini,
+      history: history
+    });
+
+    ctx.aiState.isLoading = false;
+    if (!res.ok) {
+      ctx.aiState.error = res.error || 'Could not generate a response.';
+    } else {
+      ctx.aiState.messages.push({ role: 'assistant', provider: res.provider, text: res.reply });
+      if (res.notice) ctx.aiState.notice = res.notice;
+    }
+    renderCurrentView();
+  }
+
+  function resetAiChat() {
+    ctx.aiState.messages = createWelcomeMessages();
+    ctx.aiState.error = null;
+    ctx.aiState.notice = null;
+    ctx.aiState.draft = '';
+    renderCurrentView();
+  }
+
+  ctx.actions = {
+    navigate: navigate,
+    renderCurrentView: renderCurrentView,
+    setTheme: setTheme,
+    setCurrency: setCurrency,
+    openTxModal: openTxModal,
+    deleteTransaction: deleteTransaction,
+    openGoalModal: openGoalModal,
+    deleteGoal: deleteGoal,
+    openContributionModal: openContributionModal,
+    openBudgetModal: openBudgetModal,
+    deleteBudget: deleteBudget,
+    exportBackup: exportBackup,
+    handleImportFile: handleImportFile,
+    loadSampleData: loadSampleData,
+    removeSampleData: removeSampleData,
+    clearAllData: clearAllData,
+    sendAiMessage: sendAiMessage,
+    resetAiChat: resetAiChat
+  };
+
+  // --- Wire Global Events ---
+  document.querySelectorAll('[data-view]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      navigate(btn.getAttribute('data-view'));
+    });
+  });
+
+  document.getElementById('sidebar-theme-btn').addEventListener('click', function () {
+    setTheme(ctx.state.preferences.theme === 'dark' ? 'light' : 'dark');
+  });
+
+  document.getElementById('mobile-theme-btn').addEventListener('click', function () {
+    setTheme(ctx.state.preferences.theme === 'dark' ? 'light' : 'dark');
+  });
+
+  document.getElementById('mobile-quick-add-btn').addEventListener('click', function () {
+    openTxModal(null);
+  });
+
+  document.getElementById('modal-close-btn').addEventListener('click', UI.closeModal);
+  document.getElementById('modal-backdrop').addEventListener('click', function (e) {
+    if (e.target.id === 'modal-backdrop') UI.closeModal();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') UI.closeModal();
+  });
+
+  applyTheme(ctx.state.preferences.theme);
+  renderCurrentView();
+  if (loaded.error) {
+    UI.showToast(loaded.error);
+  }
+})();

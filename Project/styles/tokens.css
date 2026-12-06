@@ -1,0 +1,81 @@
+/* MoneyWise Design Tokens — Editorial Personal Finance */
+
+:root {
+  /* Light Theme (Warm Ivory & Forest Green) */
+  --bg-page: #f9f8f4;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f2f0e9;
+  --bg-hover: #eae7de;
+
+  --text-primary: #1c1e1c;
+  --text-secondary: #525752;
+  --text-muted: #767b76;
+  --text-on-accent: #ffffff;
+
+  --accent: #2d5a3d;
+  --accent-hover: #22462f;
+  --accent-soft: #e8f0eb;
+  --accent-border: #c6d8cc;
+
+  --border: #e3e0d6;
+  --border-strong: #cdc9bc;
+
+  --success: #2d5a3d;
+  --success-soft: #e8f0eb;
+  --danger: #b43c3c;
+  --danger-soft: #faebeb;
+  --warning: #9a6316;
+  --warning-soft: #fbf2e3;
+  --info: #2c5e7a;
+  --info-soft: #eaf2f6;
+
+  --shadow-xs: 0 1px 2px rgba(28, 30, 28, 0.04);
+  --shadow-sm: 0 2px 6px rgba(28, 30, 28, 0.06);
+  --shadow-md: 0 8px 24px rgba(28, 30, 28, 0.08);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 9999px;
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --sidebar-width: 248px;
+  --bottom-nav-height: 64px;
+  --transition-fast: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-theme="dark"] {
+  --bg-page: #121412;
+  --bg-surface: #1a1d1a;
+  --bg-subtle: #222622;
+  --bg-hover: #2a2f2a;
+
+  --text-primary: #f2f1ec;
+  --text-secondary: #b6bbb6;
+  --text-muted: #848a84;
+  --text-on-accent: #0f1912;
+
+  --accent: #5fa378;
+  --accent-hover: #73b68b;
+  --accent-soft: #1d2f23;
+  --accent-border: #314f3b;
+
+  --border: #2b302b;
+  --border-strong: #3c433c;
+
+  --success: #5fa378;
+  --success-soft: #1d2f23;
+  --danger: #e27474;
+  --danger-soft: #331e1e;
+  --warning: #e0a74e;
+  --warning-soft: #312616;
+  --info: #6aa9cc;
+  --info-soft: #1a2932;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
+}
