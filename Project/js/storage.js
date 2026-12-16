@@ -108,97 +108,211 @@
       return { state: base, recovered: true };
     }
 
+    var diagnostics = {
+      transactions: { submitted: 0, accepted: 0, skipped: 0, reasons: [] },
+      savingsGoals: { submitted: 0, accepted: 0, skipped: 0, reasons: [] },
+      savingsContributions: { submitted: 0, accepted: 0, skipped: 0, reasons: [] },
+      budgets: { submitted: 0, accepted: 0, skipped: 0, reasons: [] },
+      milestones: { submitted: 0, accepted: 0, skipped: 0, reasons: [] },
+      challenges: { submitted: 0, accepted: 0, skipped: 0, reasons: [] }
+    };
+
+    function recordSkip(collection, index, reason) {
+      diagnostics[collection].skipped++;
+      diagnostics[collection].reasons.push({ index: index, reason: reason });
+    }
+
     var txIds = {};
     if (Array.isArray(raw.transactions)) {
-      raw.transactions.forEach(function (tx) {
-        if (validateTransaction(tx) === null && typeof tx.id === 'string' && tx.id && !txIds[tx.id]) {
-          txIds[tx.id] = true;
-          base.transactions.push({
-            id: tx.id,
-            date: tx.date,
-            type: tx.type,
-            amount: Math.round(Number(tx.amount) * 100) / 100,
-            category: tx.category,
-            note: (tx.note || '').trim().slice(0, 200),
-            createdAt: typeof tx.createdAt === 'string' ? tx.createdAt : new Date().toISOString()
-          });
+      diagnostics.transactions.submitted = raw.transactions.length;
+      raw.transactions.forEach(function (tx, i) {
+        if (!tx || typeof tx !== 'object') {
+          recordSkip('transactions', i, 'record is not an object');
+          return;
         }
+        if (typeof tx.id !== 'string' || !tx.id) {
+          recordSkip('transactions', i, 'missing or invalid id');
+          return;
+        }
+        if (txIds[tx.id]) {
+          recordSkip('transactions', i, 'duplicate id');
+          return;
+        }
+        var err = validateTransaction(tx);
+        if (err !== null) {
+          recordSkip('transactions', i, err);
+          return;
+        }
+        txIds[tx.id] = true;
+        base.transactions.push({
+          id: tx.id,
+          date: tx.date,
+          type: tx.type,
+          amount: Math.round(Number(tx.amount) * 100) / 100,
+          category: tx.category,
+          note: (tx.note || '').trim().slice(0, 200),
+          createdAt: typeof tx.createdAt === 'string' ? tx.createdAt : new Date().toISOString()
+        });
+        diagnostics.transactions.accepted++;
       });
     }
 
     var goalIds = {};
     if (Array.isArray(raw.savingsGoals)) {
-      raw.savingsGoals.forEach(function (g) {
-        if (validateGoal(g) === null && typeof g.id === 'string' && g.id && !goalIds[g.id]) {
-          goalIds[g.id] = true;
-          base.savingsGoals.push({
-            id: g.id,
-            name: g.name.trim().slice(0, 80),
-            targetAmount: Math.round(Number(g.targetAmount) * 100) / 100,
-            targetDate: g.targetDate,
-            description: (g.description || '').trim().slice(0, 240),
-            createdAt: typeof g.createdAt === 'string' ? g.createdAt : new Date().toISOString()
-          });
+      diagnostics.savingsGoals.submitted = raw.savingsGoals.length;
+      raw.savingsGoals.forEach(function (g, i) {
+        if (!g || typeof g !== 'object') {
+          recordSkip('savingsGoals', i, 'record is not an object');
+          return;
         }
+        if (typeof g.id !== 'string' || !g.id) {
+          recordSkip('savingsGoals', i, 'missing or invalid id');
+          return;
+        }
+        if (goalIds[g.id]) {
+          recordSkip('savingsGoals', i, 'duplicate id');
+          return;
+        }
+        var err = validateGoal(g);
+        if (err !== null) {
+          recordSkip('savingsGoals', i, err);
+          return;
+        }
+        goalIds[g.id] = true;
+        base.savingsGoals.push({
+          id: g.id,
+          name: g.name.trim().slice(0, 80),
+          targetAmount: Math.round(Number(g.targetAmount) * 100) / 100,
+          targetDate: g.targetDate,
+          description: (g.description || '').trim().slice(0, 240),
+          createdAt: typeof g.createdAt === 'string' ? g.createdAt : new Date().toISOString()
+        });
+        diagnostics.savingsGoals.accepted++;
       });
     }
 
     if (Array.isArray(raw.savingsContributions)) {
-      raw.savingsContributions.forEach(function (c) {
-        if (validateContribution(c) === null && typeof c.id === 'string' && c.id && goalIds[c.goalId]) {
-          base.savingsContributions.push({
-            id: c.id,
-            goalId: c.goalId,
-            amount: Math.round(Number(c.amount) * 100) / 100,
-            date: c.date,
-            note: (c.note || '').trim().slice(0, 140)
-          });
+      diagnostics.savingsContributions.submitted = raw.savingsContributions.length;
+      raw.savingsContributions.forEach(function (c, i) {
+        if (!c || typeof c !== 'object') {
+          recordSkip('savingsContributions', i, 'record is not an object');
+          return;
         }
+        if (typeof c.id !== 'string' || !c.id) {
+          recordSkip('savingsContributions', i, 'missing or invalid id');
+          return;
+        }
+        if (typeof c.goalId !== 'string' || !c.goalId || !goalIds[c.goalId]) {
+          recordSkip('savingsContributions', i, 'goal not found');
+          return;
+        }
+        var err = validateContribution(c);
+        if (err !== null) {
+          recordSkip('savingsContributions', i, err);
+          return;
+        }
+        base.savingsContributions.push({
+          id: c.id,
+          goalId: c.goalId,
+          amount: Math.round(Number(c.amount) * 100) / 100,
+          date: c.date,
+          note: (c.note || '').trim().slice(0, 140)
+        });
+        diagnostics.savingsContributions.accepted++;
       });
     }
 
     if (Array.isArray(raw.budgets)) {
+      diagnostics.budgets.submitted = raw.budgets.length;
       var seenBudget = {};
-      raw.budgets.forEach(function (b) {
-        var key = b && b.month + '::' + b.category;
-        if (validateBudget(b) === null && typeof b.id === 'string' && b.id && !seenBudget[key]) {
-          seenBudget[key] = true;
-          base.budgets.push({
-            id: b.id,
-            category: b.category,
-            month: b.month,
-            limit: Math.round(Number(b.limit) * 100) / 100
-          });
+      raw.budgets.forEach(function (b, i) {
+        if (!b || typeof b !== 'object') {
+          recordSkip('budgets', i, 'record is not an object');
+          return;
         }
+        if (typeof b.id !== 'string' || !b.id) {
+          recordSkip('budgets', i, 'missing or invalid id');
+          return;
+        }
+        var key = b.month + '::' + b.category;
+        if (seenBudget[key]) {
+          recordSkip('budgets', i, 'duplicate month and category');
+          return;
+        }
+        var err = validateBudget(b);
+        if (err !== null) {
+          recordSkip('budgets', i, err);
+          return;
+        }
+        seenBudget[key] = true;
+        base.budgets.push({
+          id: b.id,
+          category: b.category,
+          month: b.month,
+          limit: Math.round(Number(b.limit) * 100) / 100
+        });
+        diagnostics.budgets.accepted++;
       });
     }
 
     if (Array.isArray(raw.milestones)) {
+      diagnostics.milestones.submitted = raw.milestones.length;
       var seenMilestone = {};
-      raw.milestones.forEach(function (m) {
-        if (!m || typeof m !== 'object') return;
-        var mKey = m.goalId + '::' + m.key;
-        if (typeof m.id === 'string' && m.id && typeof m.goalId === 'string' && goalIds[m.goalId] && typeof m.key === 'string' && !seenMilestone[mKey]) {
-          seenMilestone[mKey] = true;
-          base.milestones.push({
-            id: m.id,
-            goalId: m.goalId,
-            key: m.key,
-            label: typeof m.label === 'string' ? m.label.slice(0, 100) : m.key,
-            achievedDate: isValidDateString(m.achievedDate) ? m.achievedDate : getLocalTodayISO(),
-            celebrated: Boolean(m.celebrated)
-          });
+      raw.milestones.forEach(function (m, i) {
+        if (!m || typeof m !== 'object') {
+          recordSkip('milestones', i, 'record is not an object');
+          return;
         }
+        if (typeof m.id !== 'string' || !m.id) {
+          recordSkip('milestones', i, 'missing or invalid id');
+          return;
+        }
+        if (typeof m.goalId !== 'string' || !goalIds[m.goalId]) {
+          recordSkip('milestones', i, 'goal not found');
+          return;
+        }
+        if (typeof m.key !== 'string') {
+          recordSkip('milestones', i, 'missing or invalid key');
+          return;
+        }
+        var mKey = m.goalId + '::' + m.key;
+        if (seenMilestone[mKey]) {
+          recordSkip('milestones', i, 'duplicate milestone key for goal');
+          return;
+        }
+        seenMilestone[mKey] = true;
+        base.milestones.push({
+          id: m.id,
+          goalId: m.goalId,
+          key: m.key,
+          label: typeof m.label === 'string' ? m.label.slice(0, 100) : m.key,
+          achievedDate: isValidDateString(m.achievedDate) ? m.achievedDate : getLocalTodayISO(),
+          celebrated: Boolean(m.celebrated)
+        });
+        diagnostics.milestones.accepted++;
       });
     }
 
     if (Array.isArray(raw.challenges)) {
+      diagnostics.challenges.submitted = raw.challenges.length;
       var seenChallenge = {};
-      raw.challenges.forEach(function (ch) {
-        if (!ch || typeof ch !== 'object') return;
-        if (typeof ch.id !== 'string' || !ch.id || seenChallenge[ch.id]) return;
-        if (typeof ch.title !== 'string' || !ch.title.trim()) return;
-        if (VALID_CHALLENGE_STATUSES.indexOf(ch.status) === -1) return;
+      raw.challenges.forEach(function (ch, i) {
+        if (!ch || typeof ch !== 'object') {
+          recordSkip('challenges', i, 'record is not an object');
+          return;
+        }
+        if (typeof ch.id !== 'string' || !ch.id || seenChallenge[ch.id]) {
+          recordSkip('challenges', i, 'missing, invalid or duplicate id');
+          return;
+        }
+        if (typeof ch.title !== 'string' || !ch.title.trim()) {
+          recordSkip('challenges', i, 'title is required');
+          return;
+        }
+        if (VALID_CHALLENGE_STATUSES.indexOf(ch.status) === -1) {
+          recordSkip('challenges', i, 'invalid status');
+          return;
+        }
         seenChallenge[ch.id] = true;
         base.challenges.push({
           id: ch.id,
@@ -215,6 +329,7 @@
           acceptedDate: isValidDateString(ch.acceptedDate) ? ch.acceptedDate : '',
           completedDate: isValidDateString(ch.completedDate) ? ch.completedDate : ''
         });
+        diagnostics.challenges.accepted++;
       });
     }
 
@@ -228,7 +343,7 @@
       base.preferences.isSampleData = Boolean(raw.preferences.isSampleData);
     }
 
-    return { state: base, recovered: false };
+    return { state: base, recovered: false, diagnostics: diagnostics };
   }
 
   function loadState(storageObj) {
@@ -283,6 +398,7 @@
     return {
       valid: true,
       state: sanitized.state,
+      diagnostics: sanitized.diagnostics,
       summary: {
         transactions: sanitized.state.transactions.length,
         goals: sanitized.state.savingsGoals.length,

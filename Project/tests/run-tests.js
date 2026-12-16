@@ -413,6 +413,207 @@ test('Smart challenges generate realistic suggestions, prevent duplicates, and p
   assert.strictEqual(reloaded.state.milestones.length, rMs.milestones.length);
 });
 
+// 13. Import diagnostics and skipped-record handling (backup restore data integrity)
+test('Completely valid backup is accepted with no skipped records', function () {
+  var sample = Storage.createSampleData('2026-12-06');
+  var res = Storage.validateBackupPayload(JSON.stringify(sample));
+  assert.strictEqual(res.valid, true);
+  assert.strictEqual(res.diagnostics.transactions.submitted, res.diagnostics.transactions.accepted);
+  assert.strictEqual(res.diagnostics.transactions.skipped, 0);
+  assert.strictEqual(res.diagnostics.savingsGoals.submitted, res.diagnostics.savingsGoals.accepted);
+  assert.strictEqual(res.diagnostics.savingsGoals.skipped, 0);
+  assert.strictEqual(res.diagnostics.savingsContributions.submitted, res.diagnostics.savingsContributions.accepted);
+  assert.strictEqual(res.diagnostics.savingsContributions.skipped, 0);
+  assert.strictEqual(res.diagnostics.budgets.submitted, res.diagnostics.budgets.accepted);
+  assert.strictEqual(res.diagnostics.budgets.skipped, 0);
+  assert.strictEqual(res.diagnostics.milestones.submitted, res.diagnostics.milestones.accepted);
+  assert.strictEqual(res.diagnostics.milestones.skipped, 0);
+  assert.strictEqual(res.diagnostics.challenges.submitted, res.diagnostics.challenges.accepted);
+  assert.strictEqual(res.diagnostics.challenges.skipped, 0);
+});
+
+test('Invalid transactions are skipped with reasons', function () {
+  var payload = {
+    version: 1,
+    transactions: [
+      { id: 'tx_a', date: '2026-12-01', type: 'in', amount: 100, category: 'Pocket Money', note: 'ok' },
+      { id: 'tx_bad', date: '2026-12-01', type: 'out', amount: 50, category: 'Nope', note: 'bad category' },
+      { id: 'tx_a', date: '2026-12-02', type: 'out', amount: 10, category: 'Food', note: 'duplicate id' },
+      { notx: true }
+    ],
+    savingsGoals: [],
+    savingsContributions: [],
+    budgets: [],
+    milestones: [],
+    challenges: [],
+    preferences: { theme: 'light', currency: 'INR', isSampleData: false }
+  };
+  var res = Storage.validateBackupPayload(JSON.stringify(payload));
+  assert.strictEqual(res.valid, true);
+  assert.strictEqual(res.diagnostics.transactions.submitted, 4);
+  assert.strictEqual(res.diagnostics.transactions.accepted, 1);
+  assert.strictEqual(res.diagnostics.transactions.skipped, 3);
+  assert.ok(res.diagnostics.transactions.reasons.length >= 3);
+  assert.strictEqual(res.state.transactions.length, 1);
+  assert.strictEqual(res.state.transactions[0].id, 'tx_a');
+});
+
+test('Orphan contributions are skipped (goal not found)', function () {
+  var g1 = Storage.generateId('goal');
+  var payload = {
+    version: 1,
+    transactions: [],
+    savingsGoals: [{ id: g1, name: 'Goal', targetAmount: 100, targetDate: '2026-12-20', description: '' }],
+    savingsContributions: [
+      { id: 'c_ok', goalId: g1, amount: 10, date: '2026-12-01', note: '' },
+      { id: 'c_orphan', goalId: 'nonexistent_goal', amount: 10, date: '2026-12-01', note: '' }
+    ],
+    budgets: [],
+    milestones: [],
+    challenges: [],
+    preferences: { theme: 'light', currency: 'INR', isSampleData: false }
+  };
+  var res = Storage.validateBackupPayload(JSON.stringify(payload));
+  assert.strictEqual(res.valid, true);
+  assert.strictEqual(res.diagnostics.savingsContributions.submitted, 2);
+  assert.strictEqual(res.diagnostics.savingsContributions.accepted, 1);
+  assert.strictEqual(res.diagnostics.savingsContributions.skipped, 1);
+  assert.ok(res.diagnostics.savingsContributions.reasons.some(function (r) { return r.reason === 'goal not found'; }));
+  assert.strictEqual(res.state.savingsContributions.length, 1);
+  assert.strictEqual(res.state.savingsContributions[0].id, 'c_ok');
+});
+
+test('Orphan milestones are skipped (goal not found)', function () {
+  var g1 = Storage.generateId('goal');
+  var payload = {
+    version: 1,
+    transactions: [],
+    savingsGoals: [{ id: g1, name: 'Goal', targetAmount: 100, targetDate: '2026-12-20', description: '' }],
+    savingsContributions: [],
+    budgets: [],
+    milestones: [
+      { id: 'm_ok', goalId: g1, key: 'first', label: 'First', achievedDate: '2026-12-01', celebrated: false },
+      { id: 'm_orphan', goalId: 'nonexistent_goal', key: 'first', label: 'Orphan', achievedDate: '2026-12-01', celebrated: false }
+    ],
+    challenges: [],
+    preferences: { theme: 'light', currency: 'INR', isSampleData: false }
+  };
+  var res = Storage.validateBackupPayload(JSON.stringify(payload));
+  assert.strictEqual(res.valid, true);
+  assert.strictEqual(res.diagnostics.milestones.submitted, 2);
+  assert.strictEqual(res.diagnostics.milestones.accepted, 1);
+  assert.strictEqual(res.diagnostics.milestones.skipped, 1);
+  assert.ok(res.diagnostics.milestones.reasons.some(function (r) { return r.reason === 'goal not found'; }));
+  assert.strictEqual(res.state.milestones.length, 1);
+  assert.strictEqual(res.state.milestones[0].id, 'm_ok');
+});
+
+test('Duplicate budgets are deduplicated (first kept)', function () {
+  var payload = {
+    version: 1,
+    transactions: [],
+    savingsGoals: [],
+    savingsContributions: [],
+    budgets: [
+      { id: 'b_a', category: 'Food', month: '2026-12', limit: 100 },
+      { id: 'b_b', category: 'Food', month: '2026-12', limit: 200 }
+    ],
+    milestones: [],
+    challenges: [],
+    preferences: { theme: 'light', currency: 'INR', isSampleData: false }
+  };
+  var res = Storage.validateBackupPayload(JSON.stringify(payload));
+  assert.strictEqual(res.valid, true);
+  assert.strictEqual(res.diagnostics.budgets.submitted, 2);
+  assert.strictEqual(res.diagnostics.budgets.accepted, 1);
+  assert.strictEqual(res.diagnostics.budgets.skipped, 1);
+  assert.ok(res.diagnostics.budgets.reasons.some(function (r) { return r.reason === 'duplicate month and category'; }));
+  assert.strictEqual(res.state.budgets.length, 1);
+  assert.strictEqual(res.state.budgets[0].limit, 100);
+});
+
+test('Multiple types of skipped records together', function () {
+  var g1 = Storage.generateId('goal');
+  var payload = {
+    version: 1,
+    transactions: [
+      { id: 'tx_ok', date: '2026-12-01', type: 'in', amount: 100, category: 'Pocket Money', note: 'ok' },
+      { id: 'tx_bad', date: '2026-12-01', type: 'out', amount: 50, category: 'Nope', note: 'bad' }
+    ],
+    savingsGoals: [{ id: g1, name: 'Goal', targetAmount: 100, targetDate: '2026-12-20', description: '' }],
+    savingsContributions: [
+      { id: 'c_ok', goalId: g1, amount: 10, date: '2026-12-01', note: '' },
+      { id: 'c_orphan', goalId: 'missing', amount: 10, date: '2026-12-01', note: '' }
+    ],
+    budgets: [
+      { id: 'b_a', category: 'Food', month: '2026-12', limit: 100 },
+      { id: 'b_b', category: 'Food', month: '2026-12', limit: 200 }
+    ],
+    milestones: [
+      { id: 'm_ok', goalId: g1, key: 'first', label: 'First', achievedDate: '2026-12-01', celebrated: false },
+      { id: 'm_orphan', goalId: 'missing', key: 'first', label: 'Orphan', achievedDate: '2026-12-01', celebrated: false }
+    ],
+    challenges: [],
+    preferences: { theme: 'light', currency: 'INR', isSampleData: false }
+  };
+  var res = Storage.validateBackupPayload(JSON.stringify(payload));
+  assert.strictEqual(res.valid, true);
+  assert.strictEqual(res.diagnostics.transactions.skipped, 1);
+  assert.strictEqual(res.diagnostics.savingsContributions.skipped, 1);
+  assert.strictEqual(res.diagnostics.budgets.skipped, 1);
+  assert.strictEqual(res.diagnostics.milestones.skipped, 1);
+  assert.strictEqual(res.state.transactions.length, 1);
+  assert.strictEqual(res.state.savingsContributions.length, 1);
+  assert.strictEqual(res.state.budgets.length, 1);
+  assert.strictEqual(res.state.milestones.length, 1);
+});
+
+test('Validation does not mutate the source or persist anything (cancellation leaves state unchanged)', function () {
+  var store = makeMockStorage();
+  var current = Storage.createEmptyState();
+  current.transactions.push({ id: 'tx_keep', date: '2026-12-01', type: 'in', amount: 100, category: 'Pocket Money', note: 'keep' });
+  Storage.saveState(current, store);
+
+  var payload = {
+    version: 1,
+    transactions: [
+      { id: 'tx_new', date: '2026-12-01', type: 'in', amount: 100, category: 'Pocket Money', note: 'ok' },
+      { id: 'tx_bad', date: '2026-12-01', type: 'out', amount: 50, category: 'Nope', note: 'bad' }
+    ],
+    savingsGoals: [],
+    savingsContributions: [],
+    budgets: [],
+    milestones: [],
+    challenges: [],
+    preferences: { theme: 'light', currency: 'INR', isSampleData: false }
+  };
+  var json = JSON.stringify(payload);
+  var before = json;
+  var res = Storage.validateBackupPayload(json);
+  assert.strictEqual(json, before, 'source JSON not mutated by validation');
+  assert.strictEqual(res.valid, true);
+  // No store write happened during validation: current state untouched
+  var after = Storage.loadState(store);
+  assert.strictEqual(after.state.transactions.length, 1);
+  assert.strictEqual(after.state.transactions[0].id, 'tx_keep');
+});
+
+test('Successful replacement persists the accepted state and reloads identically', function () {
+  var sample = Storage.createSampleData('2026-12-06');
+  var res = Storage.validateBackupPayload(JSON.stringify(sample));
+  assert.strictEqual(res.valid, true);
+  var store = makeMockStorage();
+  Storage.saveState(res.state, store);
+  var reloaded = Storage.loadState(store);
+  assert.strictEqual(reloaded.state.version, 1);
+  assert.strictEqual(reloaded.state.transactions.length, res.state.transactions.length);
+  assert.strictEqual(reloaded.state.savingsGoals.length, res.state.savingsGoals.length);
+  assert.strictEqual(reloaded.state.savingsContributions.length, res.state.savingsContributions.length);
+  assert.strictEqual(reloaded.state.budgets.length, res.state.budgets.length);
+  assert.strictEqual(reloaded.state.milestones.length, res.state.milestones.length);
+  assert.strictEqual(reloaded.state.challenges.length, res.state.challenges.length);
+});
+
 Promise.all(asyncTests.map(function (t) {
   return t.promise.then(function () {
     passed++;

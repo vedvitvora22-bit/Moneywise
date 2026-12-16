@@ -606,6 +606,15 @@
     UI.showToast('JSON backup downloaded.');
   }
 
+  function applyImport(state) {
+    ctx.state = state;
+    syncMilestones();
+    persist();
+    applyTheme(ctx.state.preferences.theme);
+    renderCurrentView();
+    UI.showToast('Backup restored successfully.');
+  }
+
   function handleImportFile(file) {
     var reader = new FileReader();
     reader.onload = function () {
@@ -615,20 +624,46 @@
         return;
       }
       var s = check.summary;
-      UI.confirmDialog(
-        'Restore Backup',
-        'Valid backup found: ' + s.transactions + ' transactions, ' + s.goals + ' goals, ' + s.contributions + ' contributions, and ' + s.budgets + ' budgets. Replace your current data with this backup?',
-        'Replace & Restore',
-        function () {
-          ctx.state = check.state;
-          syncMilestones();
-          persist();
-          applyTheme(ctx.state.preferences.theme);
-          renderCurrentView();
-          UI.showToast('Backup restored successfully.');
-        },
-        false
-      );
+      var d = check.diagnostics || {};
+      var skippedTotal = (d.transactions ? d.transactions.skipped : 0) +
+                         (d.savingsGoals ? d.savingsGoals.skipped : 0) +
+                         (d.savingsContributions ? d.savingsContributions.skipped : 0) +
+                         (d.budgets ? d.budgets.skipped : 0) +
+                         (d.milestones ? d.milestones.skipped : 0) +
+                         (d.challenges ? d.challenges.skipped : 0);
+
+      var reasons = [];
+      if (d.transactions && d.transactions.reasons.length) {
+        d.transactions.reasons.forEach(function (r) { reasons.push('Transaction #' + (r.index + 1) + ': ' + r.reason); });
+      }
+      if (d.savingsGoals && d.savingsGoals.reasons.length) {
+        d.savingsGoals.reasons.forEach(function (r) { reasons.push('Goal #' + (r.index + 1) + ': ' + r.reason); });
+      }
+      if (d.savingsContributions && d.savingsContributions.reasons.length) {
+        d.savingsContributions.reasons.forEach(function (r) { reasons.push('Contribution #' + (r.index + 1) + ': ' + r.reason); });
+      }
+      if (d.budgets && d.budgets.reasons.length) {
+        d.budgets.reasons.forEach(function (r) { reasons.push('Budget #' + (r.index + 1) + ': ' + r.reason); });
+      }
+      if (d.milestones && d.milestones.reasons.length) {
+        d.milestones.reasons.forEach(function (r) { reasons.push('Milestone #' + (r.index + 1) + ': ' + r.reason); });
+      }
+      if (d.challenges && d.challenges.reasons.length) {
+        d.challenges.reasons.forEach(function (r) { reasons.push('Challenge #' + (r.index + 1) + ': ' + r.reason); });
+      }
+
+      var body = el('div', { className: 'form-stack' }, [
+        el('p', { text: 'Valid backup found: ' + s.transactions + ' transactions, ' + s.goals + ' goals, ' + s.contributions + ' contributions, ' + s.budgets + ' budgets, ' + s.milestones + ' milestones, ' + s.challenges + ' challenges.' }),
+        el('p', { text: 'Restoring will replace ALL of your current MoneyWise data (transactions, goals, contributions, budgets, milestones, and preferences). This cannot be undone.' }),
+        skippedTotal > 0 ? el('p', { text: 'Warning: ' + skippedTotal + ' record(s) are invalid or incomplete and will be skipped during restore.' }) : null,
+        reasons.length ? el('p', { text: 'Skipped records: ' + reasons.join('; ') }) : null,
+        el('p', { text: 'Replace your current data with this backup?' }),
+        el('div', { className: 'modal-actions' }, [
+          el('button', { type: 'button', className: 'btn btn-secondary', text: 'Cancel', onClick: UI.closeModal }),
+          el('button', { type: 'button', className: 'btn btn-primary', text: 'Replace & Restore', onClick: function () { UI.closeModal(); applyImport(check.state); } })
+        ])
+      ]);
+      UI.openModal('Restore Backup', body);
     };
     reader.readAsText(file);
   }
