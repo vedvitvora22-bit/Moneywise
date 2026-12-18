@@ -111,6 +111,7 @@
     // =========================================================
     var attentionGoal = null;
     goals.forEach(function (goal) {
+      if (goal.archived) return;
       var m = calc.computeGoalMetrics(goal, contribs, today);
       if (m.remaining <= 0) {
         addUnique(alerts, seen, {
@@ -246,9 +247,9 @@
         group: 'Personalised Recommendations',
         kind: 'recommendation',
         type: 'info',
-        category: 'Budget Tip',
-        title: 'Review your ' + exceededBudget.category + ' budget for ' + currentMonth,
-        message: 'Consider pausing non-essential ' + exceededBudget.category + ' purchases this month or raising the ' + calc.formatCurrency(exceededBudget.limit, currency) + ' limit if your regular expenses have grown.'
+        category: 'Budget Math',
+        title: exceededBudget.category + ' spending is over the ' + currentMonth + ' limit by ' + calc.formatCurrency(Math.abs(exceededBudget.remaining), currency),
+        message: 'Recorded ' + exceededBudget.category + ' spending (' + calc.formatCurrency(exceededBudget.spent, currency) + ') is above your ' + calc.formatCurrency(exceededBudget.limit, currency) + ' limit. You can review or adjust this limit in Analytics.'
       });
     } else if (tightBudget) {
       var daysLeftInMonth = Math.max(1, new Date(Number(parts[0]), Number(parts[1]), 0).getDate() - (Number(today.slice(8, 10)) || 1) + 1);
@@ -258,9 +259,9 @@
         group: 'Personalised Recommendations',
         kind: 'recommendation',
         type: 'info',
-        category: 'Budget Tip',
-        title: 'Keep ' + tightBudget.category + ' under ' + calc.formatCurrency(safeDaily, currency) + '/day',
-        message: 'You have ' + calc.formatCurrency(tightBudget.remaining, currency) + ' left for the remaining ' + daysLeftInMonth + ' day(s) of ' + currentMonth + '.'
+        category: 'Budget Math',
+        title: 'Remaining ' + tightBudget.category + ' pace: ' + calc.formatCurrency(safeDaily, currency) + '/day',
+        message: 'Dividing your remaining ' + calc.formatCurrency(tightBudget.remaining, currency) + ' across ' + daysLeftInMonth + ' day(s) left in ' + currentMonth + ' equals ' + calc.formatCurrency(safeDaily, currency) + ' per day.'
       });
     }
 
@@ -273,9 +274,9 @@
           group: 'Personalised Recommendations',
           kind: 'recommendation',
           type: 'info',
-          category: 'Spending Tip',
-          title: 'A 10% trim in ' + cutTarget.category + ' would save ' + calc.formatCurrency(tenPctSave, currency),
-          message: 'Since ' + cutTarget.category + ' is ' + cutTarget.percentage + '% of your spending (' + calc.formatCurrency(cutTarget.amount, currency) + '), small reductions here have the biggest impact.'
+          category: 'Category Math',
+          title: '10% of ' + cutTarget.category + ' spending equals ' + calc.formatCurrency(tenPctSave, currency),
+          message: cutTarget.category + ' accounts for ' + cutTarget.percentage + '% of your recorded spending (' + calc.formatCurrency(cutTarget.amount, currency) + ').'
         });
       }
     }
@@ -286,22 +287,22 @@
         group: 'Personalised Recommendations',
         kind: 'recommendation',
         type: 'info',
-        category: 'Goal Tip',
-        title: 'Prioritise "' + attentionGoal.goal.name + '"',
+        category: 'Goal Math',
+        title: 'Goal pace summary for "' + attentionGoal.goal.name + '"',
         message: attentionGoal.metrics.daysRemaining < 0
-          ? 'Its target date has passed—update the target date or allocate part of your unallocated balance (' + calc.formatCurrency(Math.max(0, summary.unallocatedBalance), currency) + ').'
-          : 'Allocating ' + calc.formatCurrency(attentionGoal.metrics.requiredWeekly, currency) + '/week keeps this goal on track.'
+          ? 'The target date (' + attentionGoal.goal.targetDate + ') has passed with ' + calc.formatCurrency(attentionGoal.metrics.remaining, currency) + ' remaining. Unallocated cash balance: ' + calc.formatCurrency(Math.max(0, summary.unallocatedBalance), currency) + '.'
+          : 'At ' + attentionGoal.metrics.daysRemaining + ' day(s) remaining, the required weekly pace is ' + calc.formatCurrency(attentionGoal.metrics.requiredWeekly, currency) + '/week.'
       });
-    } else if (summary.unallocatedBalance >= 100 && goals.some(function (g) { return calc.computeGoalMetrics(g, contribs, today).remaining > 0; })) {
+    } else if (summary.unallocatedBalance >= 100 && goals.some(function (g) { return !g.archived && calc.computeGoalMetrics(g, contribs, today).remaining > 0; })) {
       var suggestedAlloc = calc.round2(Math.min(summary.unallocatedBalance * 0.5, summary.unallocatedBalance));
       addUnique(alerts, seen, {
         id: 'rec_alloc_surplus',
         group: 'Personalised Recommendations',
         kind: 'recommendation',
         type: 'success',
-        category: 'Savings Tip',
-        title: 'Consider allocating ' + calc.formatCurrency(suggestedAlloc, currency) + ' towards a goal',
-        message: 'You have ' + calc.formatCurrency(summary.unallocatedBalance, currency) + ' in unallocated cash. Setting aside half still leaves ' + calc.formatCurrency(calc.round2(summary.unallocatedBalance - suggestedAlloc), currency) + ' flexible.'
+        category: 'Savings Math',
+        title: 'Half of your unallocated balance equals ' + calc.formatCurrency(suggestedAlloc, currency),
+        message: 'With ' + calc.formatCurrency(summary.unallocatedBalance, currency) + ' unallocated, setting aside ' + calc.formatCurrency(suggestedAlloc, currency) + ' would leave ' + calc.formatCurrency(calc.round2(summary.unallocatedBalance - suggestedAlloc), currency) + ' unallocated.'
       });
     }
 

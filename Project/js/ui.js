@@ -12,6 +12,9 @@
         var val = attrs[k];
         if (k === 'className') node.className = val;
         else if (k === 'text') node.textContent = val;
+        else if (k === 'style' && val !== undefined && val !== null && val !== false) {
+          node.style.cssText = String(val);
+        }
         else if (k.indexOf('on') === 0 && typeof val === 'function') {
           node.addEventListener(k.slice(2).toLowerCase(), val);
         } else if (val !== undefined && val !== null && val !== false) {
@@ -24,7 +27,9 @@
       list.forEach(function (c) {
         if (c === null || c === undefined || c === false) return;
         if (typeof c === 'string' || typeof c === 'number') {
-          node.appendChild(document.createTextNode(String(c)));
+          var s = String(c);
+          node.appendChild(document.createTextNode(s));
+          if (node.children.length === 1) node.textContent = s;
         } else {
           node.appendChild(c);
         }
@@ -65,7 +70,7 @@
     var titleEl = document.getElementById('modal-title');
     var bodyEl = document.getElementById('modal-body');
     titleEl.textContent = title;
-    bodyEl.innerHTML = '';
+    while (bodyEl.children[0]) bodyEl.removeChild(bodyEl.children[0]);
     bodyEl.appendChild(bodyNode);
     backdrop.classList.add('open');
     if (global.lucide) global.lucide.createIcons();
@@ -135,8 +140,10 @@
     var insights = ctx.insights.generateInsights(state, calc);
     var currentMonth = calc.getTodayISO().slice(0, 7);
     var catSpend = calc.computeCategorySpending(state.transactions, { month: currentMonth });
+    var catScope = 'This month';
     if (catSpend.total === 0) {
       catSpend = calc.computeCategorySpending(state.transactions, {});
+      catScope = catSpend.total > 0 ? 'All time' : 'This month';
     }
 
     var container = el('div');
@@ -156,7 +163,7 @@
     if (banner) container.appendChild(banner);
 
     // First-time empty experience
-    if (state.transactions.length === 0 && state.savingsGoals.length === 0) {
+    if (state.transactions.length === 0 && (state.savingsGoals || []).filter(function (g) { return !g.archived; }).length === 0) {
       container.appendChild(el('div', { className: 'card' }, [
         emptyState(
           'sparkles',
@@ -174,24 +181,24 @@
     // KPI Grid
     var kpiGrid = el('div', { className: 'kpi-grid' }, [
       el('div', { className: 'kpi-card' }, [
-        el('div', { className: 'kpi-label' }, ['Total Money Received', icon('arrow-down-left')]),
+        el('div', { className: 'kpi-label' }, ['Total Money Received · All time', icon('arrow-down-left')]),
         el('div', { className: 'kpi-value kpi-positive', text: calc.formatCurrency(summary.totalIncome, currency) }),
         el('div', { className: 'kpi-meta', text: state.transactions.filter(function (t) { return t.type === 'in'; }).length + ' income entries' })
       ]),
       el('div', { className: 'kpi-card' }, [
-        el('div', { className: 'kpi-label' }, ['Total Money Spent', icon('arrow-up-right')]),
+        el('div', { className: 'kpi-label' }, ['Total Money Spent · All time', icon('arrow-up-right')]),
         el('div', { className: 'kpi-value kpi-negative', text: calc.formatCurrency(summary.totalExpenses, currency) }),
         el('div', { className: 'kpi-meta', text: state.transactions.filter(function (t) { return t.type === 'out'; }).length + ' expense entries' })
       ]),
       el('div', { className: 'kpi-card' }, [
-        el('div', { className: 'kpi-label' }, ['Current Cash Balance', icon('wallet')]),
+        el('div', { className: 'kpi-label' }, ['Current Cash Balance · All time', icon('wallet')]),
         el('div', { className: 'kpi-value', text: calc.formatCurrency(summary.cashBalance, currency) }),
         el('div', { className: 'kpi-meta', text: 'Unallocated: ' + calc.formatCurrency(summary.unallocatedBalance, currency) })
       ]),
       el('div', { className: 'kpi-card' }, [
-        el('div', { className: 'kpi-label' }, ['Allocated to Savings', icon('piggy-bank')]),
+        el('div', { className: 'kpi-label' }, ['Allocated to Savings · All time', icon('piggy-bank')]),
         el('div', { className: 'kpi-value', text: calc.formatCurrency(summary.allocatedSavings, currency) }),
-        el('div', { className: 'kpi-meta', text: state.savingsGoals.length + ' active goal' + (state.savingsGoals.length === 1 ? '' : 's') })
+        el('div', { className: 'kpi-meta', text: (function () { var n = (state.savingsGoals || []).filter(function (g) { return !g.archived; }).length; return n + ' active goal' + (n === 1 ? '' : 's'); })() })
       ])
     ]);
     container.appendChild(kpiGrid);
@@ -232,7 +239,7 @@
     var spendCard = el('div', { className: 'card' }, [
       el('div', { className: 'card-header' }, [
         el('div', null, [
-          el('h2', { className: 'card-title', text: 'Spending by Category' }),
+          el('h2', { className: 'card-title', text: 'Spending by Category — ' + catScope }),
           el('p', { className: 'card-subtitle', text: catSpend.total > 0 ? 'Total: ' + calc.formatCurrency(catSpend.total, currency) : 'No expenses recorded' })
         ])
       ]),
@@ -254,11 +261,13 @@
       ])
     ]);
 
-    if (state.savingsGoals.length === 0) {
+    var activeDashGoals = (state.savingsGoals || []).filter(function (g) { return !g.archived; });
+
+    if (activeDashGoals.length === 0) {
       goalsCard.appendChild(emptyState('target', 'No savings goals yet', 'Set a target for something you want to save towards.'));
     } else {
       var gList = el('div', { style: 'display:flex;flex-direction:column;gap:14px;' });
-      state.savingsGoals.slice(0, 4).forEach(function (goal) {
+      activeDashGoals.slice(0, 4).forEach(function (goal) {
         var m = calc.computeGoalMetrics(goal, state.savingsContributions);
         gList.appendChild(el('div', { style: 'display:flex;flex-direction:column;gap:6px;' }, [
           el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;' }, [
@@ -332,7 +341,18 @@
       value: filters.search || '',
       onInput: function (e) {
         filters.search = e.target.value;
+        var selectionStart = e.target.selectionStart;
+        var selectionEnd = e.target.selectionEnd;
         ctx.actions.renderCurrentView();
+        var nextInput = document.querySelector('#app-main input[type="search"]');
+        if (nextInput) {
+          nextInput.focus();
+          try {
+            nextInput.setSelectionRange(selectionStart, selectionEnd);
+          } catch (err) {
+            // setSelectionRange may not be supported in all contexts; focus is restored regardless.
+          }
+        }
       }
     });
 
@@ -476,6 +496,170 @@
     return { node: container, afterMount: null };
   }
 
+  function renderActivityHistory(ctx) {
+    var calc = ctx.calc;
+    var state = ctx.state;
+    var currency = state.preferences.currency;
+    var filters = ctx.activityFilters || { search: '', type: 'all' };
+    var records = calc.buildActivityHistory(state);
+
+    var filtered = records
+      .slice()
+      .filter(function (r) {
+        if (filters.type && filters.type !== 'all' && r.recordType !== filters.type) return false;
+        if (filters.search) {
+          var search = filters.search.trim().toLowerCase();
+          var hay = [
+            r.description || '',
+            r.goalName || '',
+            r.date || '',
+            String(r.amount || 0),
+            r.activityType || '',
+            r.recordType || ''
+          ].join(' ').toLowerCase();
+          if (hay.indexOf(search) === -1) return false;
+        }
+        return true;
+      });
+
+    var container = el('div');
+    container.appendChild(el('div', { className: 'page-header' }, [
+      el('div', null, [
+        el('h1', { className: 'page-title', text: 'Activity History' }),
+        el('p', { className: 'page-subtitle', text: 'Income, expenses, and savings contributions in one unified feed' })
+      ]),
+      el('div', { className: 'header-actions' }, [])
+    ]));
+
+    // Filter bar
+    var filterCard = el('div', { className: 'card', style: 'margin-bottom:20px;' });
+    var searchInput = el('input', {
+      type: 'search',
+      className: 'input',
+      placeholder: 'Search description, amount, date, goal...',
+      value: filters.search || '',
+      onInput: function (e) {
+        filters.search = e.target.value;
+        var selectionStart = e.target.selectionStart;
+        var selectionEnd = e.target.selectionEnd;
+        ctx.actions.renderCurrentView();
+        var nextInput = document.querySelector('#app-main input[type="search"]');
+        if (nextInput) {
+          nextInput.focus();
+          try {
+            nextInput.setSelectionRange(selectionStart, selectionEnd);
+          } catch (err) {
+            // setSelectionRange may not be supported in all contexts; focus is restored regardless.
+          }
+        }
+      }
+    });
+
+    var typeSelect = el('select', {
+      className: 'select',
+      onChange: function (e) {
+        filters.type = e.target.value;
+        ctx.actions.renderCurrentView();
+      }
+    }, [
+      el('option', { value: 'all', text: 'All Activity', selected: filters.type === 'all' }),
+      el('option', { value: 'income', text: 'Income', selected: filters.type === 'income' }),
+      el('option', { value: 'expense', text: 'Expense', selected: filters.type === 'expense' }),
+      el('option', { value: 'savings_contribution', text: 'Savings Contribution', selected: filters.type === 'savings_contribution' })
+    ]);
+
+    filterCard.appendChild(el('div', { className: 'filter-bar' }, [
+      el('div', { className: 'field' }, [el('label', { text: 'Search' }), searchInput]),
+      el('div', { className: 'field' }, [el('label', { text: 'Type' }), typeSelect]),
+      el('button', {
+        type: 'button',
+        className: 'btn btn-secondary',
+        text: 'Reset',
+        onClick: function () {
+          ctx.activityFilters = { search: '', type: 'all' };
+          ctx.actions.renderCurrentView();
+        }
+      })
+    ]));
+    container.appendChild(filterCard);
+
+    var listCard = el('div', { className: 'card' });
+    listCard.appendChild(el('div', { className: 'card-header' }, [
+      el('div', null, [
+        el('h2', { className: 'card-title', text: 'Unified Activity Feed' }),
+        el('p', { className: 'card-subtitle', text: filtered.length + ' matching activity' + (filtered.length === 1 ? '' : 's') + ' (newest first)' })
+      ])
+    ]));
+
+    var typeVariant = { income: 'success', expense: 'danger', savings_contribution: 'info' };
+
+    if (filtered.length === 0) {
+      listCard.appendChild(emptyState(
+        'activity',
+        state.transactions.length === 0 && state.savingsContributions.length === 0 ? 'No activity recorded yet' : 'No matching activity',
+        state.transactions.length === 0 && state.savingsContributions.length === 0 ? 'Record your first income, expense, or savings contribution.' : 'Try clearing or adjusting your search and type filters.'
+      ));
+    } else {
+      // Desktop Table
+      var tbody = el('tbody');
+      filtered.forEach(function (r) {
+        var goalCell = r.goalName ? el('td', { text: r.goalName }) : el('td', { text: '—', style: 'color:var(--text-secondary);' });
+        tbody.appendChild(el('tr', null, [
+          el('td', { text: r.date }),
+          el('td', null, badge(r.activityType, typeVariant[r.recordType] || 'neutral')),
+          el('td', { text: r.description || '—', style: 'color:var(--text-secondary);max-width:300px;' }),
+          el('td', {
+            className: 'amount-cell ' + (r.recordType === 'expense' ? 'amount-out' : 'amount-in'),
+            text: (r.recordType === 'expense' ? '-' : '+') + calc.formatCurrency(r.amount, currency)
+          }),
+          goalCell,
+          el('td', { style: 'text-align:right;white-space:nowrap;' }, [
+            el('span', { className: 'badge badge-neutral', text: r.recordType === 'savings_contribution' ? 'Savings' : (r.recordType === 'income' ? 'Money In' : 'Money Out') })
+          ])
+        ]));
+      });
+
+      listCard.appendChild(el('div', { className: 'table-wrap desktop-activity-table' }, [
+        el('table', { className: 'data-table' }, [
+          el('thead', null, el('tr', null, [
+            el('th', { text: 'Date' }),
+            el('th', { text: 'Activity Type' }),
+            el('th', { text: 'Description' }),
+            el('th', { text: 'Amount' }),
+            el('th', { text: 'Savings Goal' }),
+            el('th', { text: 'Source', style: 'text-align:right;' })
+          ])),
+          tbody
+        ])
+      ]));
+
+      // Mobile Card List
+      var mobileList = el('div', { className: 'mobile-activity-list' });
+      filtered.forEach(function (r) {
+        mobileList.appendChild(el('div', { className: 'mobile-activity-card' }, [
+          el('div', { className: 'mobile-activity-top' }, [
+            el('div', null, [
+              el('strong', { text: r.activityType }),
+              el('div', { style: 'font-size:0.78rem;color:var(--text-muted);margin-top:2px;', text: r.description || '—' })
+            ]),
+            el('span', {
+              className: 'amount-cell ' + (r.recordType === 'expense' ? 'amount-out' : 'amount-in'),
+              text: (r.recordType === 'expense' ? '-' : '+') + calc.formatCurrency(r.amount, currency)
+            })
+          ]),
+          el('div', { className: 'mobile-activity-bottom' }, [
+            el('span', { text: r.date + ' · ' + (r.goalName ? 'Goal: ' + r.goalName : r.recordType === 'savings_contribution' ? 'Savings Contribution' : (r.recordType === 'income' ? 'Money In' : 'Money Out')) }),
+            el('span', { className: 'badge badge-neutral', text: r.source })
+          ])
+        ]));
+      });
+      listCard.appendChild(mobileList);
+    }
+
+    container.appendChild(listCard);
+    return { node: container, afterMount: null };
+  }
+
   function renderGoals(ctx) {
     var calc = ctx.calc;
     var state = ctx.state;
@@ -535,7 +719,10 @@
       ]));
     }
 
-    if (state.savingsGoals.length === 0) {
+    var activeGoals = (state.savingsGoals || []).filter(function (g) { return !g.archived; });
+    var archivedGoals = (state.savingsGoals || []).filter(function (g) { return g.archived; });
+
+    if (activeGoals.length === 0 && archivedGoals.length === 0) {
       container.appendChild(el('div', { className: 'card', style: 'margin-bottom:20px;' }, [
         emptyState(
           'target',
@@ -545,78 +732,148 @@
         )
       ]));
     } else {
-      var grid = el('div', { className: 'goals-grid', style: 'margin-bottom:20px;' });
-      state.savingsGoals.forEach(function (goal) {
-        var m = calc.computeGoalMetrics(goal, state.savingsContributions);
-        var goalMilestones = (state.milestones || []).filter(function (ms) { return ms.goalId === goal.id; });
-        var statusVariant = m.status === 'completed' ? 'success'
-          : m.status === 'overdue' ? 'danger'
-          : m.status === 'at_risk' ? 'warning'
-          : 'info';
+      if (activeGoals.length > 0) {
+        var grid = el('div', { className: 'goals-grid', style: 'margin-bottom:20px;' });
+        activeGoals.forEach(function (goal) {
+          var m = calc.computeGoalMetrics(goal, state.savingsContributions);
+          var goalMilestones = (state.milestones || []).filter(function (ms) { return ms.goalId === goal.id; });
+          var statusVariant = m.status === 'completed' ? 'success'
+            : m.status === 'overdue' ? 'danger'
+            : m.status === 'at_risk' ? 'warning'
+            : 'info';
 
-        var deadlineText = m.remaining <= 0
-          ? 'Completed'
-          : m.daysRemaining < 0
-          ? Math.abs(m.daysRemaining) + 'd overdue'
-          : m.daysRemaining === 0
-          ? 'Due today'
-          : m.daysRemaining + ' days left';
+          var deadlineText = m.remaining <= 0
+            ? 'Completed'
+            : m.daysRemaining < 0
+            ? Math.abs(m.daysRemaining) + 'd overdue'
+            : m.daysRemaining === 0
+            ? 'Due today'
+            : m.daysRemaining + ' days left';
 
-        var msChips = goalMilestones.length > 0
-          ? el('div', { className: 'milestone-chips' }, goalMilestones.map(function (ms) {
-            return badge(ms.label + ' (' + ms.achievedDate + ')', 'success');
-          }))
-          : null;
-
-        var card = el('div', { className: 'card goal-card' }, [
-          el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:10px;' }, [
-            el('div', null, [
-              el('h3', { className: 'card-title', text: goal.name }),
-              goal.description ? el('p', { className: 'card-subtitle', text: goal.description }) : null
-            ]),
-            badge(m.statusLabel, statusVariant)
-          ]),
-          el('div', null, [
-            el('div', { style: 'display:flex;justify-content:space-between;font-size:0.86rem;margin-bottom:6px;' }, [
-              el('strong', { text: calc.formatCurrency(m.accumulated, currency) + ' saved' }),
-              el('span', { style: 'color:var(--text-secondary);', text: m.percentage + '% of ' + calc.formatCurrency(m.targetAmount, currency) })
-            ]),
-            el('div', { className: 'progress-track' }, el('div', {
-              className: 'progress-fill ' + (m.status === 'overdue' ? 'danger' : m.status === 'at_risk' ? 'warning' : ''),
-              style: 'width:' + m.percentage + '%'
+          var msChips = goalMilestones.length > 0
+            ? el('div', { className: 'milestone-chips' }, goalMilestones.map(function (ms) {
+              return badge(ms.label + ' (' + ms.achievedDate + ')', 'success');
             }))
-          ]),
-          el('div', { className: 'goal-metrics' }, [
-            el('div', null, [el('span', { text: 'Remaining' }), el('strong', { text: calc.formatCurrency(m.remaining, currency) })]),
-            el('div', null, [el('span', { text: 'Daily / Weekly' }), el('strong', { text: calc.formatCurrency(m.requiredDaily, currency) + ' / ' + calc.formatCurrency(m.requiredWeekly, currency) })]),
-            el('div', null, [el('span', { text: 'Target (' + goal.targetDate + ')' }), el('strong', { text: deadlineText })])
-          ]),
-          msChips,
-          el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;' }, [
-            el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;' }, [
-              el('button', {
-                type: 'button',
-                className: 'btn btn-primary btn-sm',
-                disabled: m.remaining <= 0,
-                onClick: function () { ctx.actions.openContributionModal(goal); }
-              }, [icon('plus-circle'), m.remaining <= 0 ? 'Goal Funded' : 'Add Contribution']),
-              el('button', {
-                type: 'button',
-                className: 'btn btn-secondary btn-sm',
-                text: 'History',
-                onClick: function () { ctx.actions.openContributionsHistoryModal(goal); }
-              })
-            ]),
-            el('div', { style: 'display:flex;gap:6px;' }, [
-              el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Edit', onClick: function () { ctx.actions.openGoalModal(goal); } }),
-              el('button', { type: 'button', className: 'btn btn-danger btn-sm', text: 'Delete', onClick: function () { ctx.actions.deleteGoal(goal); } })
-            ])
-          ])
-        ]);
-        grid.appendChild(card);
-      });
+            : null;
 
-      container.appendChild(grid);
+          var card = el('div', { className: 'card goal-card' }, [
+            el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:10px;' }, [
+              el('div', null, [
+                el('h3', { className: 'card-title', text: goal.name }),
+                goal.description ? el('p', { className: 'card-subtitle', text: goal.description }) : null
+              ]),
+              badge(m.statusLabel, statusVariant)
+            ]),
+            el('div', null, [
+              el('div', { style: 'display:flex;justify-content:space-between;font-size:0.86rem;margin-bottom:6px;' }, [
+                el('strong', { text: calc.formatCurrency(m.accumulated, currency) + ' saved' }),
+                el('span', { style: 'color:var(--text-secondary);', text: m.percentage + '% of ' + calc.formatCurrency(m.targetAmount, currency) })
+              ]),
+              el('div', { className: 'progress-track' }, el('div', {
+                className: 'progress-fill ' + (m.status === 'overdue' ? 'danger' : m.status === 'at_risk' ? 'warning' : ''),
+                style: 'width:' + m.percentage + '%'
+              }))
+            ]),
+            el('div', { className: 'goal-metrics' }, [
+              el('div', null, [el('span', { text: 'Remaining' }), el('strong', { text: calc.formatCurrency(m.remaining, currency) })]),
+              el('div', null, [el('span', { text: 'Daily / Weekly' }), el('strong', { text: calc.formatCurrency(m.requiredDaily, currency) + ' / ' + calc.formatCurrency(m.requiredWeekly, currency) })]),
+              el('div', null, [el('span', { text: 'Target (' + goal.targetDate + ')' }), el('strong', { text: deadlineText })])
+            ]),
+            msChips,
+            el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;' }, [
+              el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;' }, [
+                el('button', {
+                  type: 'button',
+                  className: 'btn btn-primary btn-sm',
+                  disabled: m.remaining <= 0,
+                  onClick: function () { ctx.actions.openContributionModal(goal); }
+                }, [icon('plus-circle'), m.remaining <= 0 ? 'Goal Funded' : 'Add Contribution']),
+                el('button', {
+                  type: 'button',
+                  className: 'btn btn-secondary btn-sm',
+                  text: 'History',
+                  onClick: function () { ctx.actions.openContributionsHistoryModal(goal); }
+                })
+              ]),
+              el('div', { style: 'display:flex;gap:6px;' }, [
+                el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Edit', onClick: function () { ctx.actions.openGoalModal(goal); } }),
+                el('button', { type: 'button', className: 'btn btn-danger btn-sm', text: 'Archive', onClick: function () { ctx.actions.deleteGoal(goal); } })
+              ])
+            ])
+          ]);
+          grid.appendChild(card);
+        });
+
+        container.appendChild(grid);
+      }
+
+      if (archivedGoals.length > 0) {
+        var archiveCard = el('div', { className: 'card', style: 'margin-bottom:20px;' }, [
+          el('div', { className: 'card-header' }, [
+            el('div', null, [
+              el('h2', { className: 'card-title', text: 'Archived Goals' }),
+              el('p', { className: 'card-subtitle', text: 'Historical goals and their preserved contribution records' })
+            ])
+          ]),
+          el('div', { style: 'display:flex;flex-direction:column;gap:14px;' }, archivedGoals.map(function (goal) {
+            var m = calc.computeGoalMetrics(goal, state.savingsContributions);
+            var goalContribs = (state.savingsContributions || []).filter(function (c) { return c.goalId === goal.id; }).slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+            var statusVariant = m.status === 'completed' ? 'success'
+              : m.status === 'overdue' ? 'danger'
+              : m.status === 'at_risk' ? 'warning'
+              : 'info';
+
+            var contribList;
+            if (goalContribs.length === 0) {
+              contribList = el('p', { style: 'font-size:0.82rem;color:var(--text-muted);', text: 'No contributions recorded.' });
+            } else {
+              contribList = el('div', { style: 'display:flex;flex-direction:column;gap:6px;' }, goalContribs.map(function (c) {
+                return el('div', { style: 'display:flex;justify-content:space-between;align-items:center;padding:6px 10px;border:1px solid var(--border);border-radius:6px;font-size:0.86rem;' }, [
+                  el('div', null, [
+                    el('div', { text: calc.formatCurrency(c.amount, currency) + ' · ' + c.date }),
+                    c.note ? el('div', { style: 'font-size:0.78rem;color:var(--text-muted);', text: c.note }) : null
+                  ]),
+                  el('span', { className: 'amount-cell amount-in', text: '+' + calc.formatCurrency(c.amount, currency) })
+                ]);
+              }));
+            }
+
+            return el('div', { className: 'card goal-card', style: 'opacity:0.85;' }, [
+              el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:10px;' }, [
+                el('div', null, [
+                  el('h3', { className: 'card-title', text: goal.name }),
+                  el('span', { className: 'badge badge-neutral', style: 'font-size:0.78rem;', text: 'Archived' }),
+                  goal.description ? el('p', { className: 'card-subtitle', text: goal.description }) : null
+                ]),
+                badge(m.statusLabel, statusVariant)
+              ]),
+              el('div', null, [
+                el('div', { style: 'display:flex;justify-content:space-between;font-size:0.86rem;margin-bottom:6px;' }, [
+                  el('strong', { text: calc.formatCurrency(m.accumulated, currency) + ' saved' }),
+                  el('span', { style: 'color:var(--text-secondary);', text: m.percentage + '% of ' + calc.formatCurrency(m.targetAmount, currency) })
+                ]),
+                el('div', { className: 'progress-track' }, el('div', {
+                  className: 'progress-fill ' + (m.status === 'overdue' ? 'danger' : m.status === 'at_risk' ? 'warning' : ''),
+                  style: 'width:' + m.percentage + '%'
+                }))
+              ]),
+              el('div', { className: 'goal-metrics' }, [
+                el('div', null, [el('span', { text: 'Remaining' }), el('strong', { text: calc.formatCurrency(m.remaining, currency) })]),
+                el('div', null, [el('span', { text: 'Contributions' }), el('strong', { text: goalContribs.length })]),
+                el('div', null, [el('span', { text: 'Target (' + goal.targetDate + ')' }), el('strong', { text: m.remaining <= 0 ? 'Completed' : m.daysRemaining < 0 ? Math.abs(m.daysRemaining) + 'd overdue' : m.daysRemaining === 0 ? 'Due today' : m.daysRemaining + ' days left' })])
+              ]),
+              el('div', { style: 'margin-top:10px;' }, [
+                el('strong', { style: 'font-size:0.8rem;color:var(--text-secondary);', text: 'Contribution history' }),
+                contribList
+              ]),
+              el('div', { style: 'display:flex;justify-content:flex-end;gap:6px;margin-top:8px;' }, [
+                el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Restore', onClick: function () { ctx.actions.restoreGoal(goal); } })
+              ])
+            ]);
+          }))
+        ]);
+        container.appendChild(archiveCard);
+      }
     }
 
     // Milestone Achievements Section
@@ -755,10 +1012,12 @@
 
     var catSpend = calc.computeCategorySpending(filteredTxs, {});
     var trends = calc.computeMonthlyTrends(state.transactions, af.preset === 'custom' ? rangeOpts : {});
-    var goalRows = state.savingsGoals.map(function (g) {
-      var m = calc.computeGoalMetrics(g, state.savingsContributions);
-      return { name: g.name, percentage: m.percentage };
-    });
+    var goalRows = state.savingsGoals
+      .filter(function (g) { return !g.archived; })
+      .map(function (g) {
+        var m = calc.computeGoalMetrics(g, state.savingsContributions);
+        return { name: g.name, percentage: m.percentage };
+      });
 
     var budgetMonth = af.budgetMonth || currentMonth;
     var budgetsProgress = calc.computeBudgetsProgress(state.budgets, state.transactions, budgetMonth);
@@ -975,7 +1234,7 @@
       ])
     ]));
 
-    // Consent & Privacy Control
+    // Local-Only Privacy & Non-Advice Notice
     var consentCheckbox = el('input', {
       type: 'checkbox',
       id: 'ai-consent-toggle',
@@ -983,22 +1242,10 @@
       onChange: function (e) {
         aiState.consentGranted = e.target.checked;
         if (!aiState.consentGranted) {
-          // Consent revoked: clear conversation history so no personal financial
-          // figures from prior turns are forwarded as Gemini history.
           ctx.actions.resetAiChat();
         } else {
           ctx.actions.renderCurrentView();
         }
-      }
-    });
-
-    var geminiCheckbox = el('input', {
-      type: 'checkbox',
-      id: 'ai-gemini-toggle',
-      checked: aiState.useGemini,
-      onChange: function (e) {
-        aiState.useGemini = e.target.checked;
-        ctx.actions.renderCurrentView();
       }
     });
 
@@ -1007,18 +1254,13 @@
         el('div', { className: 'consent-row' }, [
           el('label', { className: 'consent-toggle', for: 'ai-consent-toggle' }, [
             consentCheckbox,
-            'Share my MoneyWise summary for personalised answers'
+            'Include my local MoneyWise summary'
           ]),
-          el('label', { className: 'consent-toggle', for: 'ai-gemini-toggle', style: 'font-weight:500;font-size:0.84rem;' }, [
-            geminiCheckbox,
-            'Use Gemini AI when available'
-          ])
+          badge('100% Local · No External AI', 'success')
         ]),
         el('p', {
           style: 'margin:0;font-size:0.78rem;color:var(--text-muted);',
-          text: aiState.consentGranted
-            ? 'Consent granted: Only relevant read-only records (totals, category/monthly/yearly history, matching transactions, goals, budgets, and insights—no passwords or bank details) are included when you ask a question. Revoking consent clears this conversation.'
-            : 'Privacy default: Personal financial figures are NOT shared. Turn on the consent toggle above if you want personalised answers; otherwise, MoneyWise AI answers general questions and app guidance.'
+          text: 'This assistant operates 100% locally in your browser and never sends questions, conversation history, or financial records to any external AI service or server. Responses provide general educational concepts and arithmetic summaries of your recorded entries—not financial advice.'
         })
       ])
     ]);
@@ -1044,7 +1286,7 @@
       if (!isUser) {
         bubbleChildren.push(el('div', { className: 'chat-meta' }, [
           el('strong', { text: 'MoneyWise AI' }),
-          badge(m.provider === 'gemini' ? 'Gemini AI' : 'Local Assistant', m.provider === 'gemini' ? 'info' : 'neutral')
+          badge('Local Assistant', 'neutral')
         ]));
       }
       bubbleChildren.push(el('div', { text: m.text }));
@@ -1195,6 +1437,7 @@
     confirmDialog: confirmDialog,
     renderDashboard: renderDashboard,
     renderTransactions: renderTransactions,
+    renderActivityHistory: renderActivityHistory,
     renderGoals: renderGoals,
     renderAnalytics: renderAnalytics,
     renderInsights: renderInsights,

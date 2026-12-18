@@ -34,11 +34,11 @@
     charts: Charts,
     currentView: 'dashboard',
     txFilters: { search: '', type: 'all', category: 'all', startDate: '', endDate: '' },
+    activityFilters: { search: '', type: 'all' },
     analyticsFilters: { preset: 'all', startDate: '', endDate: '', budgetMonth: Calc.getTodayISO().slice(0, 7) },
     aiState: {
       messages: createWelcomeMessages(),
       consentGranted: false,
-      useGemini: true,
       isLoading: false,
       draft: '',
       error: null,
@@ -48,8 +48,22 @@
   };
 
   function persist() {
-    Storage.saveState(ctx.state);
+    var ok = Storage.saveState(ctx.state);
+    if (!ok) {
+      UI.showToast('Failed to save data. Your changes may not persist after refresh. Check available browser storage.');
+    }
+    return ok;
   }
+
+  function snapshotState() {
+    return JSON.parse(JSON.stringify(ctx.state));
+  }
+
+function restoreState(snapshot) {
+  ctx.state = JSON.parse(JSON.stringify(snapshot));
+  applyTheme(ctx.state.preferences.theme);
+  renderCurrentView();
+}
 
   function syncMilestones() {
     if (typeof Calc.reconcileMilestones !== 'function') return [];
@@ -59,6 +73,26 @@
   }
 
   syncMilestones();
+
+  // Perform a state mutation and persist it. When persist() fails, roll the
+  // in-memory state back to the pre-operation snapshot, re-render from the
+  // restored state (which re-syncs milestones), and show only a failure toast
+  // (never a success toast). The onSuccess callback runs only on a successful
+  // persist and is responsible for closing the modal, re-rendering, and the
+  // success toast.
+  function withPersist(mutation, onSuccess) {
+    var snapshot = snapshotState();
+    mutation();
+    var ok = persist();
+    if (!ok) {
+      UI.closeModal();
+      restoreState(snapshot);
+      UI.showToast('Failed to save data. Your changes may not persist after refresh.');
+      return false;
+    }
+    if (typeof onSuccess === 'function') onSuccess();
+    return true;
+  }
 
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
@@ -73,18 +107,22 @@
   }
 
   function setTheme(theme) {
-    ctx.state.preferences.theme = theme === 'dark' ? 'dark' : 'light';
-    persist();
-    applyTheme(ctx.state.preferences.theme);
-    renderCurrentView();
+    withPersist(function () {
+      ctx.state.preferences.theme = theme === 'dark' ? 'dark' : 'light';
+    }, function () {
+      applyTheme(ctx.state.preferences.theme);
+      renderCurrentView();
+    });
   }
 
   function setCurrency(currency) {
     if (Storage.VALID_CURRENCIES.indexOf(currency) !== -1) {
-      ctx.state.preferences.currency = currency;
-      persist();
-      renderCurrentView();
-      UI.showToast('Currency updated to ' + currency);
+      withPersist(function () {
+        ctx.state.preferences.currency = currency;
+      }, function () {
+        renderCurrentView();
+        UI.showToast('Currency updated to ' + currency);
+      });
     }
   }
 
@@ -103,6 +141,7 @@
 
     var result;
     if (ctx.currentView === 'transactions') result = UI.renderTransactions(ctx);
+    else if (ctx.currentView === 'activity') result = UI.renderActivityHistory(ctx);
     else if (ctx.currentView === 'goals') result = UI.renderGoals(ctx);
     else if (ctx.currentView === 'analytics') result = UI.renderAnalytics(ctx);
     else if (ctx.currentView === 'insights') result = UI.renderInsights(ctx);
@@ -110,7 +149,7 @@
     else if (ctx.currentView === 'settings') result = UI.renderSettings(ctx);
     else result = UI.renderDashboard(ctx);
 
-    main.innerHTML = '';
+    while (main.children[0]) main.removeChild(main.children[0]);
     main.appendChild(result.node);
     if (window.lucide) window.lucide.createIcons();
     if (typeof result.afterMount === 'function') {
@@ -148,7 +187,7 @@
 
     function populateCats(type, selected) {
       var list = type === 'in' ? Storage.INCOME_CATEGORIES : Storage.EXPENSE_CATEGORIES;
-      catSelect.innerHTML = '';
+      while (catSelect.children[0]) catSelect.removeChild(catSelect.children[0]);
       list.forEach(function (c) {
         catSelect.appendChild(el('option', { value: c, text: c, selected: c === selected }));
       });
@@ -174,7 +213,6 @@
         el('button', { type: 'submit', className: 'btn btn-primary', text: isEdit ? 'Save Changes' : 'Add Transaction' })
       ])
     ]);
-
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var payload = {
@@ -191,16 +229,17 @@
         errorBox.textContent = err;
         return;
       }
-      if (isEdit) {
-        ctx.state.transactions = ctx.state.transactions.map(function (t) { return t.id === payload.id ? payload : t; });
-        UI.showToast('Transaction updated.');
-      } else {
-        ctx.state.transactions.push(payload);
-        UI.showToast('Transaction added.');
-      }
-      persist();
-      UI.closeModal();
-      renderCurrentView();
+      withPersist(function () {
+        if (isEdit) {
+          ctx.state.transactions = ctx.state.transactions.map(function (t) { return t.id === payload.id ? payload : t; });
+        } else {
+          ctx.state.transactions.push(payload);
+        }
+      }, function () {
+        UI.closeModal();
+        renderCurrentView();
+        UI.showToast(isEdit ? 'Transaction updated.' : 'Transaction added.');
+      });
     });
 
     UI.openModal(isEdit ? 'Edit Transaction' : 'Add Transaction', form);
@@ -212,10 +251,12 @@
       'Are you sure you want to delete this ' + tx.category + ' entry from ' + tx.date + '?',
       'Delete',
       function () {
-        ctx.state.transactions = ctx.state.transactions.filter(function (t) { return t.id !== tx.id; });
-        persist();
-        renderCurrentView();
-        UI.showToast('Transaction deleted.');
+        withPersist(function () {
+          ctx.state.transactions = ctx.state.transactions.filter(function (t) { return t.id !== tx.id; });
+        }, function () {
+          renderCurrentView();
+          UI.showToast('Transaction deleted.');
+        });
       },
       true
     );
@@ -258,17 +299,18 @@
         errorBox.textContent = err;
         return;
       }
-      if (isEdit) {
-        ctx.state.savingsGoals = ctx.state.savingsGoals.map(function (g) { return g.id === payload.id ? payload : g; });
-        UI.showToast('Savings goal updated.');
-      } else {
-        ctx.state.savingsGoals.push(payload);
-        UI.showToast('Savings goal created.');
-      }
-      syncMilestones();
-      persist();
-      UI.closeModal();
-      renderCurrentView();
+      withPersist(function () {
+        if (isEdit) {
+          ctx.state.savingsGoals = ctx.state.savingsGoals.map(function (g) { return g.id === payload.id ? payload : g; });
+        } else {
+          ctx.state.savingsGoals.push(payload);
+        }
+        syncMilestones();
+      }, function () {
+        UI.closeModal();
+        renderCurrentView();
+        UI.showToast(isEdit ? 'Savings goal updated.' : 'Savings goal created.');
+      });
     });
 
     UI.openModal(isEdit ? 'Edit Savings Goal' : 'New Savings Goal', form);
@@ -276,22 +318,38 @@
 
   function deleteGoal(goal) {
     UI.confirmDialog(
-      'Delete Savings Goal',
-      'Deleting "' + goal.name + '" will also release its allocated contributions back to your unallocated cash balance. Continue?',
-      'Delete Goal',
+      'Archive Savings Goal',
+      'Archiving "' + goal.name + '" will keep its contribution history accessible under Archived Goals. Contributions will no longer count toward your allocated savings. Continue?',
+      'Archive Goal',
       function () {
-        ctx.state.savingsGoals = ctx.state.savingsGoals.filter(function (g) { return g.id !== goal.id; });
-        ctx.state.savingsContributions = ctx.state.savingsContributions.filter(function (c) { return c.goalId !== goal.id; });
-        syncMilestones();
-        persist();
-        renderCurrentView();
-        UI.showToast('Savings goal deleted.');
+        withPersist(function () {
+          var updated = Object.assign({}, goal, { archived: true });
+          ctx.state.savingsGoals = ctx.state.savingsGoals.map(function (g) { return g.id === goal.id ? updated : g; });
+          syncMilestones();
+        }, function () {
+          renderCurrentView();
+          UI.showToast('Savings goal archived.');
+        });
       },
       true
     );
   }
 
+  function restoreGoal(goal) {
+    withPersist(function () {
+      var updated = Object.assign({}, goal, { archived: false });
+      ctx.state.savingsGoals = ctx.state.savingsGoals.map(function (g) { return g.id === goal.id ? updated : g; });
+      syncMilestones();
+    }, function () {
+      renderCurrentView();
+      UI.showToast('Savings goal restored.');
+    });
+  }
+
   function openContributionModal(goal) {
+    if (goal && goal.archived) {
+      return;
+    }
     var el = UI.el;
     var summary = Calc.computeSummary(ctx.state);
     var metrics = Calc.computeGoalMetrics(goal, ctx.state.savingsContributions);
@@ -332,20 +390,27 @@
         errorBox.textContent = err;
         return;
       }
+      if (dateInput.value > Calc.getTodayISO()) {
+        errorBox.textContent = 'Contribution date cannot be in the future.';
+        return;
+      }
       if (amt > summary.unallocatedBalance) {
         errorBox.textContent = 'Cannot allocate more than your unallocated available balance (' + Calc.formatCurrency(summary.unallocatedBalance, currency) + ').';
         return;
       }
-      ctx.state.savingsContributions.push(payload);
-      var unlocked = syncMilestones();
-      persist();
-      UI.closeModal();
-      renderCurrentView();
-      if (unlocked.length > 0) {
-        UI.showToast('Milestone unlocked: ' + unlocked[unlocked.length - 1].label + '!');
-      } else {
-        UI.showToast('Contribution added to ' + goal.name + '!');
-      }
+      var unlocked = [];
+      withPersist(function () {
+        ctx.state.savingsContributions.push(payload);
+        unlocked = syncMilestones();
+      }, function () {
+        UI.closeModal();
+        renderCurrentView();
+        if (unlocked.length > 0) {
+          UI.showToast('Milestone unlocked: ' + unlocked[unlocked.length - 1].label + '!');
+        } else {
+          UI.showToast('Contribution added to ' + goal.name + '!');
+        }
+      });
     });
 
     UI.openModal('Contribute to ' + goal.name, form);
@@ -390,16 +455,22 @@
         };
         var err = Storage.validateContribution(updated);
         if (err) { errorBox.textContent = err; return; }
+        if (dateInput.value > Calc.getTodayISO()) {
+          errorBox.textContent = 'Contribution date cannot be in the future.';
+          return;
+        }
         if (updated.amount > maxAllowed) {
           errorBox.textContent = 'Cannot exceed available unallocated balance (' + Calc.formatCurrency(maxAllowed, currency) + ').';
           return;
         }
-        ctx.state.savingsContributions = ctx.state.savingsContributions.map(function (c) { return c.id === updated.id ? updated : c; });
-        syncMilestones();
-        persist();
-        UI.closeModal();
-        renderCurrentView();
-        UI.showToast('Contribution updated.');
+        withPersist(function () {
+          ctx.state.savingsContributions = ctx.state.savingsContributions.map(function (c) { return c.id === updated.id ? updated : c; });
+          syncMilestones();
+        }, function () {
+          UI.closeModal();
+          renderCurrentView();
+          UI.showToast('Contribution updated.');
+        });
       });
 
       UI.openModal('Edit Contribution — ' + goal.name, editForm);
@@ -423,12 +494,14 @@
               className: 'btn btn-ghost btn-sm',
               text: 'Delete',
               onClick: function () {
-                ctx.state.savingsContributions = ctx.state.savingsContributions.filter(function (item) { return item.id !== c.id; });
-                syncMilestones();
-                persist();
-                renderCurrentView();
-                openContributionsHistoryModal(goal, null);
-                UI.showToast('Contribution deleted.');
+                withPersist(function () {
+                  ctx.state.savingsContributions = ctx.state.savingsContributions.filter(function (item) { return item.id !== c.id; });
+                  syncMilestones();
+                }, function () {
+                  renderCurrentView();
+                  openContributionsHistoryModal(goal, null);
+                  UI.showToast('Contribution deleted.');
+                });
               }
             })
           ])
@@ -442,11 +515,13 @@
   }
 
   function acknowledgeMilestones() {
-    ctx.state.milestones = (ctx.state.milestones || []).map(function (ms) {
-      return Object.assign({}, ms, { celebrated: true });
+    withPersist(function () {
+      ctx.state.milestones = (ctx.state.milestones || []).map(function (ms) {
+        return Object.assign({}, ms, { celebrated: true });
+      });
+    }, function () {
+      renderCurrentView();
     });
-    persist();
-    renderCurrentView();
   }
 
   // --- Smart Savings Challenges Actions ---
@@ -455,38 +530,44 @@
     if (ctx.state.challenges.some(function (item) { return item.templateKey === ch.templateKey; })) {
       return;
     }
-    ctx.state.challenges.push(Object.assign({}, ch, {
-      id: Storage.generateId('ch'),
-      status: 'active',
-      acceptedDate: Calc.getTodayISO()
-    }));
-    persist();
-    renderCurrentView();
-    UI.showToast('Challenge accepted!');
+    withPersist(function () {
+      ctx.state.challenges.push(Object.assign({}, ch, {
+        id: Storage.generateId('ch'),
+        status: 'active',
+        acceptedDate: Calc.getTodayISO()
+      }));
+    }, function () {
+      renderCurrentView();
+      UI.showToast('Challenge accepted!');
+    });
   }
 
   function completeChallenge(challengeId) {
-    ctx.state.challenges = (ctx.state.challenges || []).map(function (ch) {
-      if (ch.id !== challengeId) return ch;
-      return Object.assign({}, ch, { status: 'completed', completedDate: Calc.getTodayISO() });
+    withPersist(function () {
+      ctx.state.challenges = (ctx.state.challenges || []).map(function (ch) {
+        if (ch.id !== challengeId) return ch;
+        return Object.assign({}, ch, { status: 'completed', completedDate: Calc.getTodayISO() });
+      });
+    }, function () {
+      renderCurrentView();
+      UI.showToast('Challenge marked complete!');
     });
-    persist();
-    renderCurrentView();
-    UI.showToast('Challenge marked complete!');
   }
 
   function dismissChallenge(ch) {
     var existing = (ctx.state.challenges || []).find(function (item) { return item.id === ch.id || item.templateKey === ch.templateKey; });
-    if (existing) {
-      ctx.state.challenges = ctx.state.challenges.map(function (item) {
-        return item.id === existing.id ? Object.assign({}, item, { status: 'dismissed' }) : item;
-      });
-    } else {
-      ctx.state.challenges.push(Object.assign({}, ch, { id: Storage.generateId('ch'), status: 'dismissed' }));
-    }
-    persist();
-    renderCurrentView();
-    UI.showToast('Challenge dismissed.');
+    withPersist(function () {
+      if (existing) {
+        ctx.state.challenges = ctx.state.challenges.map(function (item) {
+          return item.id === existing.id ? Object.assign({}, item, { status: 'dismissed' }) : item;
+        });
+      } else {
+        ctx.state.challenges.push(Object.assign({}, ch, { id: Storage.generateId('ch'), status: 'dismissed' }));
+      }
+    }, function () {
+      renderCurrentView();
+      UI.showToast('Challenge dismissed.');
+    });
   }
 
   function openChallengeTargetModal(ch) {
@@ -508,13 +589,15 @@
         errorBox.textContent = 'Target must be greater than zero.';
         return;
       }
-      ctx.state.challenges = (ctx.state.challenges || []).map(function (item) {
-        return item.id === ch.id ? Object.assign({}, item, { targetAmount: Math.round(val * 100) / 100 }) : item;
+      withPersist(function () {
+        ctx.state.challenges = (ctx.state.challenges || []).map(function (item) {
+          return item.id === ch.id ? Object.assign({}, item, { targetAmount: Math.round(val * 100) / 100 }) : item;
+        });
+      }, function () {
+        UI.closeModal();
+        renderCurrentView();
+        UI.showToast('Challenge target updated.');
       });
-      persist();
-      UI.closeModal();
-      renderCurrentView();
-      UI.showToast('Challenge target updated.');
     });
     UI.openModal('Adjust Challenge Target', form);
   }
@@ -556,22 +639,32 @@
         errorBox.textContent = err;
         return;
       }
-      if (isEdit) {
-        ctx.state.budgets = ctx.state.budgets.map(function (b) { return b.id === payload.id ? payload : b; });
-      } else {
-        var existingIdx = ctx.state.budgets.findIndex(function (b) {
-          return b.month === payload.month && b.category === payload.category;
-        });
-        if (existingIdx !== -1) {
-          ctx.state.budgets[existingIdx].limit = payload.limit;
+      withPersist(function () {
+        if (isEdit) {
+          var collisionIdx = ctx.state.budgets.findIndex(function (b) {
+            return b.id !== payload.id && b.month === payload.month && b.category === payload.category;
+          });
+          if (collisionIdx !== -1) {
+            ctx.state.budgets[collisionIdx] = Object.assign({}, ctx.state.budgets[collisionIdx], { limit: payload.limit });
+            ctx.state.budgets = ctx.state.budgets.filter(function (b) { return b.id !== payload.id; });
+          } else {
+            ctx.state.budgets = ctx.state.budgets.map(function (b) { return b.id === payload.id ? payload : b; });
+          }
         } else {
-          ctx.state.budgets.push(payload);
+          var existingIdx = ctx.state.budgets.findIndex(function (b) {
+            return b.month === payload.month && b.category === payload.category;
+          });
+          if (existingIdx !== -1) {
+            ctx.state.budgets[existingIdx].limit = payload.limit;
+          } else {
+            ctx.state.budgets.push(payload);
+          }
         }
-      }
-      persist();
-      UI.closeModal();
-      renderCurrentView();
-      UI.showToast('Monthly budget saved.');
+      }, function () {
+        UI.closeModal();
+        renderCurrentView();
+        UI.showToast('Monthly budget saved.');
+      });
     });
 
     UI.openModal(isEdit ? 'Edit Monthly Budget' : 'Set Monthly Budget', form);
@@ -583,10 +676,12 @@
       'Remove the ' + budget.category + ' budget for ' + budget.month + '?',
       'Delete',
       function () {
-        ctx.state.budgets = ctx.state.budgets.filter(function (b) { return b.id !== budget.id; });
-        persist();
-        renderCurrentView();
-        UI.showToast('Budget deleted.');
+        withPersist(function () {
+          ctx.state.budgets = ctx.state.budgets.filter(function (b) { return b.id !== budget.id; });
+        }, function () {
+          renderCurrentView();
+          UI.showToast('Budget deleted.');
+        });
       },
       true
     );
@@ -607,9 +702,14 @@
   }
 
   function applyImport(state) {
+    var snapshot = snapshotState();
     ctx.state = state;
     syncMilestones();
-    persist();
+    var ok = persist();
+    if (!ok) {
+      restoreState(snapshot);
+      return;
+    }
     applyTheme(ctx.state.preferences.theme);
     renderCurrentView();
     UI.showToast('Backup restored successfully.');
@@ -617,6 +717,7 @@
 
   function handleImportFile(file) {
     var reader = new FileReader();
+    var el = UI.el;
     reader.onload = function () {
       var check = Storage.validateBackupPayload(reader.result);
       if (!check.valid) {
@@ -669,12 +770,17 @@
   }
 
   function loadSampleData() {
+    var snapshot = snapshotState();
     var sample = Storage.createSampleData(Calc.getTodayISO());
     sample.preferences.theme = ctx.state.preferences.theme;
     sample.preferences.currency = ctx.state.preferences.currency;
     ctx.state = sample;
     syncMilestones();
-    persist();
+    var ok = persist();
+    if (!ok) {
+      restoreState(snapshot);
+      return;
+    }
     renderCurrentView();
     UI.showToast('Sample data loaded.');
   }
@@ -685,11 +791,16 @@
       'This will clear all sample entries so you can start with a clean slate.',
       'Remove Sample Data',
       function () {
+        var snapshot = snapshotState();
         var fresh = Storage.createEmptyState();
         fresh.preferences.theme = ctx.state.preferences.theme;
         fresh.preferences.currency = ctx.state.preferences.currency;
         ctx.state = fresh;
-        persist();
+        var ok = persist();
+        if (!ok) {
+          restoreState(snapshot);
+          return;
+        }
         renderCurrentView();
         UI.showToast('Sample data removed.');
       },
@@ -703,11 +814,16 @@
       'This permanently deletes all transactions, savings goals, contributions, and budgets from this browser. Consider exporting a JSON backup first.',
       'Clear Everything',
       function () {
+        var snapshot = snapshotState();
         var fresh = Storage.createEmptyState();
         fresh.preferences.theme = ctx.state.preferences.theme;
         fresh.preferences.currency = ctx.state.preferences.currency;
         ctx.state = fresh;
-        persist();
+        var ok = persist();
+        if (!ok) {
+          restoreState(snapshot);
+          return;
+        }
         renderCurrentView();
         UI.showToast('All local data cleared.');
       },
@@ -742,7 +858,6 @@
       calc: Calc,
       insights: Insights,
       consentGranted: ctx.aiState.consentGranted,
-      useGemini: ctx.aiState.useGemini,
       history: history
     });
 
@@ -773,6 +888,7 @@
     deleteTransaction: deleteTransaction,
     openGoalModal: openGoalModal,
     deleteGoal: deleteGoal,
+    restoreGoal: restoreGoal,
     openContributionModal: openContributionModal,
     openContributionsHistoryModal: openContributionsHistoryModal,
     acknowledgeMilestones: acknowledgeMilestones,
@@ -784,6 +900,7 @@
     deleteBudget: deleteBudget,
     exportBackup: exportBackup,
     handleImportFile: handleImportFile,
+    applyImport: applyImport,
     loadSampleData: loadSampleData,
     removeSampleData: removeSampleData,
     clearAllData: clearAllData,
@@ -822,5 +939,12 @@
   renderCurrentView();
   if (loaded.error) {
     UI.showToast(loaded.error);
+  } else if (loaded.diagnostics) {
+    var totalSkipped = Object.keys(loaded.diagnostics).reduce(function (sum, key) {
+      return sum + (loaded.diagnostics[key].skipped || 0);
+    }, 0);
+    if (totalSkipped > 0) {
+      UI.showToast('Loaded local data: ' + totalSkipped + ' invalid record(s) were skipped.');
+    }
   }
 })();

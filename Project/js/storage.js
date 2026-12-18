@@ -104,7 +104,7 @@
 
   function sanitizeState(raw) {
     var base = createEmptyState();
-    if (!raw || typeof raw !== 'object') {
+    if (!raw || typeof raw !== 'object' || Object.prototype.toString.call(raw) !== '[object Object]') {
       return { state: base, recovered: true };
     }
 
@@ -185,6 +185,7 @@
           targetAmount: Math.round(Number(g.targetAmount) * 100) / 100,
           targetDate: g.targetDate,
           description: (g.description || '').trim().slice(0, 240),
+          archived: Boolean(g.archived),
           createdAt: typeof g.createdAt === 'string' ? g.createdAt : new Date().toISOString()
         });
         diagnostics.savingsGoals.accepted++;
@@ -360,9 +361,9 @@
       var result = sanitizeState(parsed);
       if (result.recovered) {
         saveState(result.state, store);
-        return { state: result.state, error: 'Corrupted local data was reset safely.' };
+        return { state: result.state, error: 'Corrupted local data was reset safely.', diagnostics: null };
       }
-      return { state: result.state, error: null };
+      return { state: result.state, error: null, diagnostics: result.diagnostics };
     } catch (e) {
       var fallback = createEmptyState();
       saveState(fallback, store);

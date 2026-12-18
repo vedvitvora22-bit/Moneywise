@@ -1,7 +1,8 @@
 /**
- * MoneyWise AI — Your Personal Money Companion
- * Retrieves question-relevant records and calculated figures from localStorage-backed state,
- * supports explicit-consent Gemini serverless calls, and provides a full local fallback.
+ * MoneyWise AI — Your Personal Money Companion (100% Local)
+ * Retrieves question-relevant records and calculated figures from localStorage-backed state
+ * and answers entirely in the browser using deterministic educational & math rules.
+ * Never transmits questions, history, or financial records to any external service.
  */
 (function (global) {
   'use strict';
@@ -175,20 +176,20 @@
     }
 
     if (q.indexOf('manage') !== -1 && q.indexOf('budget') !== -1) {
-      var tip = 'General budgeting guide: Start by setting monthly limits on variable categories like Food or Entertainment in Analytics → Monthly Category Budgets. MoneyWise warns you at 80% used and flags 100%+. Reviewing your remaining budget mid-month helps avoid surprises.';
+      var tip = 'General budgeting concepts (for education, not financial advice): Many students track variable categories like Food or Entertainment in Analytics → Monthly Category Budgets. MoneyWise flags 80% used and 100%+ so you can see where your recorded totals stand.';
       if (context && context.currentMonthBudgets && context.currentMonthBudgets.length > 0) {
         var list = context.currentMonthBudgets.map(function (b) {
           return b.category + ': ' + fmt(b.spent) + ' / ' + fmt(b.limit) + ' (' + b.percentage + '%)';
         }).join('; ');
-        tip += '\n\nYour ' + context.currentMonth + ' budgets: ' + list + '.';
+        tip += '\n\nYour ' + context.currentMonth + ' recorded budgets: ' + list + '.';
       }
       return { reply: tip, provider: 'local' };
     }
 
-    // Personalised data questions — require explicit consent context
+    // Personalised data questions — require local summary opt-in
     if (!context) {
       return {
-        reply: 'To answer with your personal figures, enable "Share my MoneyWise summary" above so I can read your recorded totals, transactions, budgets, and goals. Otherwise, I can still help with general budgeting tips or how to use MoneyWise features.',
+        reply: 'To view answers using your recorded figures, enable "Include my local MoneyWise summary" above. Everything stays in your browser—no data is sent externally. Otherwise, I can still help with general budgeting concepts or how to use MoneyWise.',
         provider: 'local'
       };
     }
@@ -290,49 +291,12 @@
     var calc = options && options.calc;
     var insightsModule = options && options.insights;
     var consentGranted = Boolean(options && options.consentGranted);
-    var useGemini = Boolean(options && options.useGemini);
-    var history = (options && options.history) || [];
-    var fetchFn = (options && options.fetchFn) || (typeof fetch === 'function' ? fetch : null);
 
     if (!question.trim()) {
       return { ok: false, error: 'Please enter a question before sending.' };
     }
 
     var context = consentGranted ? buildMinimalContext(state, calc, null, question, insightsModule) : null;
-
-    if (useGemini && fetchFn) {
-      try {
-        var res = await fetchFn('/api/ai', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: question.trim(),
-            context: context,
-            history: history
-          })
-        });
-        var data = await res.json().catch(function () { return {}; });
-        if (res.ok && data && data.reply) {
-          return { ok: true, reply: data.reply, provider: 'gemini' };
-        }
-        var localRes = answerLocally(question, context, calc);
-        return {
-          ok: true,
-          reply: localRes.reply,
-          provider: 'local',
-          notice: (data && data.message) || 'Gemini is unavailable; answered using the local rules-based assistant.'
-        };
-      } catch (err) {
-        var fallback = answerLocally(question, context, calc);
-        return {
-          ok: true,
-          reply: fallback.reply,
-          provider: 'local',
-          notice: 'Could not reach the AI server; answered using the local rules-based assistant.'
-        };
-      }
-    }
-
     var localOnly = answerLocally(question, context, calc);
     return { ok: true, reply: localOnly.reply, provider: 'local' };
   }

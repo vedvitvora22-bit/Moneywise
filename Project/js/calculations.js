@@ -37,10 +37,17 @@
     });
 
     var cashBalance = round2(totalIncome - totalExpenses);
+    var validGoalIds = {};
+    (state.savingsGoals || []).forEach(function (g) {
+      if (g && g.id && !g.archived) validGoalIds[g.id] = true;
+    });
+
     var allocatedSavings = 0;
 
     (state.savingsContributions || []).forEach(function (c) {
-      allocatedSavings += Number(c.amount) || 0;
+      if (c && validGoalIds[c.goalId]) {
+        allocatedSavings += Number(c.amount) || 0;
+      }
     });
 
     allocatedSavings = round2(allocatedSavings);
@@ -276,6 +283,59 @@
       });
   }
 
+  function buildActivityHistory(state) {
+    var goals = state.savingsGoals || [];
+    var goalNames = {};
+    goals.forEach(function (g) {
+      if (g && g.id) goalNames[g.id] = g.name;
+    });
+
+    var records = [];
+
+    (state.transactions || []).forEach(function (tx) {
+      if (!tx || typeof tx !== 'object') return;
+      var isIncome = tx.type === 'in';
+      records.push({
+        recordType: isIncome ? 'income' : 'expense',
+        source: 'transaction',
+        sourceId: tx.id || null,
+        recordId: tx.id || null,
+        amount: Number(tx.amount) || 0,
+        date: tx.date || '',
+        description: (tx.note || '').trim() || tx.category || '',
+        category: tx.category || null,
+        activityType: isIncome ? 'Income' : 'Expense',
+        goalName: null,
+        goalId: null,
+        createdAt: typeof tx.createdAt === 'string' ? tx.createdAt : ''
+      });
+    });
+
+    (state.savingsContributions || []).forEach(function (c) {
+      if (!c || typeof c !== 'object') return;
+      var goalName = c.goalId && goalNames[c.goalId] ? goalNames[c.goalId] : null;
+      records.push({
+        recordType: 'savings_contribution',
+        source: 'savingsContribution',
+        sourceId: c.id || null,
+        recordId: c.id || null,
+        amount: Number(c.amount) || 0,
+        date: c.date || '',
+        description: (c.note || '').trim() || 'Contribution to ' + (goalName || 'Savings Goal'),
+        category: null,
+        activityType: 'Savings Contribution',
+        goalName: goalName,
+        goalId: c.goalId || null,
+        createdAt: ''
+      });
+    });
+
+    return records.sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return (a.createdAt || '') < (b.createdAt || '') ? 1 : -1;
+    });
+  }
+
   function computeBudgetsProgress(budgets, transactions, month) {
     var targetMonth = month || getTodayISO().slice(0, 7);
     var spending = computeCategorySpending(transactions, { month: targetMonth });
@@ -340,6 +400,7 @@
     MILESTONE_DEFINITIONS: MILESTONE_DEFINITIONS,
     reconcileMilestones: reconcileMilestones,
     filterTransactions: filterTransactions,
+    buildActivityHistory: buildActivityHistory,
     computeBudgetsProgress: computeBudgetsProgress,
     formatCurrency: formatCurrency
   };

@@ -23,7 +23,7 @@ For each goal with `targetAmount` and `targetDate`:
 - **Required Daily / Weekly Savings:**
   - If `remaining > 0` and `daysRemaining > 0`: `remaining / daysRemaining` (daily) and `remaining / max(1, daysRemaining / 7)` (weekly).
   - If `remaining > 0` and `daysRemaining <= 0`: `remaining`.
-- **Goal Deletion:** Deleting a goal removes its linked contributions, releasing that amount back into `Unallocated Available Balance`.
+- **Goal Deletion (Archive):** Archiving a goal preserves its linked contribution history. The goal moves to Archived Goals (read-only, restorable) and its contributions no longer count toward `Allocated Savings`—that amount is released back into `Unallocated Available Balance`. Archived goals can be restored, which returns their contributions to allocated savings. Contributions are never discarded.
 
 ## Monthly Budgets
 For a selected `YYYY-MM` month and expense category:
