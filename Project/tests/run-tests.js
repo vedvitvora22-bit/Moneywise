@@ -8,8 +8,6 @@ var Storage = require('../js/storage.js');
 var Calc = require('../js/calculations.js');
 var Insights = require('../js/insights.js');
 var Challenges = require('../js/challenges.js');
-var AI = require('../js/ai.js');
-var apiHandler = require('../api/ai.js');
 
 var passed = 0;
 var failed = 0;
@@ -295,133 +293,8 @@ test('Safely recovers from corrupted localStorage and validates JSON backups', f
   assert.strictEqual(goodBackup.summary.transactions, sample.transactions.length);
 });
 
-// 8. MoneyWise AI is 100% local: provider is always 'local', no external calls
-test('AI assistant always returns provider local and never calls a network function', async function () {
-  var sample = Storage.createSampleData('2026-12-06');
-  var fetchCalled = false;
-  var mockFetch = async function () {
-    fetchCalled = true;
-    return { ok: true, json: async function () { return { reply: 'remote', provider: 'gemini' }; } };
-  };
 
-  // Empty question is rejected locally
-  var emptyRes = await AI.askAssistant({ question: '   ', state: sample, calc: Calc, consentGranted: false });
-  assert.strictEqual(emptyRes.ok, false);
-  assert.strictEqual(emptyRes.error, 'Please enter a question before sending.');
-
-  // Real question with useGemini true and a supplied fetchFn: fetchFn must not fire
-  var res = await AI.askAssistant({
-    question: 'Where am I spending the most?',
-    state: sample,
-    calc: Calc,
-    consentGranted: true,
-    useGemini: true,
-    fetchFn: mockFetch
-  });
-  assert.strictEqual(fetchCalled, false);
-  assert.strictEqual(res.ok, true);
-  assert.strictEqual(res.provider, 'local');
-});
-
-test('Financial context is never transmitted to a supplied fetchFn', async function () {
-  var sample = Storage.createSampleData('2026-12-06');
-  var transmitted = null;
-  var mockFetch = async function (_url, opts) {
-    transmitted = opts;
-    return { ok: true, json: async function () { return { reply: 'remote', provider: 'gemini' }; } };
-  };
-
-  var res = await AI.askAssistant({
-    question: 'Where am I spending the most?',
-    state: sample,
-    calc: Calc,
-    consentGranted: true,
-    useGemini: true,
-    fetchFn: mockFetch
-  });
-  assert.strictEqual(transmitted, null);
-  assert.strictEqual(res.ok, true);
-  assert.strictEqual(res.provider, 'local');
-});
-
-test('Assistant works when no network function is available', async function () {
-  var sample = Storage.createSampleData('2026-12-06');
-  var res = await AI.askAssistant({
-    question: 'Compare my spending this month vs last month.',
-    state: sample,
-    calc: Calc,
-    insights: Insights,
-    consentGranted: true,
-    useGemini: false
-  });
-  assert.strictEqual(res.ok, true);
-  assert.strictEqual(res.provider, 'local');
-  assert.ok(typeof res.reply === 'string' && res.reply.length > 0);
-});
-
-test('Local responses use recorded financial data instead of invented figures', async function () {
-  var today = new Date().toISOString().slice(0, 10);
-  var month = today.slice(0, 7);
-  var state = Storage.createEmptyState();
-  state.transactions = [
-    { id: 't1', date: today, type: 'in', amount: 5000, category: 'Pocket Money', note: '' },
-    { id: 't2', date: today, type: 'out', amount: 1200, category: 'Food', note: 'Lunch' }
-  ];
-  var res = await AI.askAssistant({
-    question: 'How much did I spend this month?',
-    state: state,
-    calc: Calc,
-    consentGranted: true,
-    useGemini: false
-  });
-  assert.strictEqual(res.ok, true);
-  assert.strictEqual(res.provider, 'local');
-  assert.ok(res.reply.indexOf('1,200') !== -1);
-  assert.ok(res.reply.indexOf('Food') !== -1);
-  assert.ok(res.reply.indexOf(month) !== -1);
-});
-
-test('Missing or empty context is handled safely', async function () {
-  var state = Storage.createSampleData('2026-12-06');
-
-  var noConsent = await AI.askAssistant({
-    question: 'Where am I spending the most?',
-    state: state,
-    calc: Calc,
-    consentGranted: false
-  });
-  assert.strictEqual(noConsent.ok, true);
-  assert.strictEqual(noConsent.provider, 'local');
-
-  var emptyQuestion = await AI.askAssistant({
-    question: '',
-    state: state,
-    calc: Calc,
-    consentGranted: true
-  });
-  assert.strictEqual(emptyQuestion.ok, false);
-  assert.strictEqual(emptyQuestion.error, 'Please enter a question before sending.');
-});
-
-
-test('Serverless api/ai.js returns 503 when GEMINI_API_KEY is missing and no secret exists in frontend', async function () {
-  var origKey = process.env.GEMINI_API_KEY;
-  delete process.env.GEMINI_API_KEY;
-
-  var statusCode = null;
-  var jsonBody = null;
-  var mockRes = {
-    setHeader: function () {},
-    status: function (code) { statusCode = code; return this; },
-    json: function (body) { jsonBody = body; return this; }
-  };
-  await apiHandler({ method: 'POST', headers: {}, body: { message: 'Hello' } }, mockRes);
-  assert.strictEqual(statusCode, 503);
-  assert.strictEqual(jsonBody.error, 'GEMINI_NOT_CONFIGURED');
-
-  if (origKey !== undefined) process.env.GEMINI_API_KEY = origKey;
-
-  // Verify frontend files do not reference GEMINI_API_KEY
+test('GEMINI_API_KEY does not appear in frontend JavaScript', function () {
   var jsDir = path.join(__dirname, '..', 'js');
   fs.readdirSync(jsDir).forEach(function (file) {
     var fullPath = path.join(jsDir, file);
@@ -431,60 +304,6 @@ test('Serverless api/ai.js returns 503 when GEMINI_API_KEY is missing and no sec
   });
 });
 
-// 10. AI relevant record retrieval, large-history bounding, historical comparisons & empty data
-test('AI retrieves relevant transactions, monthly/yearly history, insights, and handles empty data', async function () {
-  var empty = Storage.createEmptyState();
-  var emptyRes = await AI.askAssistant({
-    question: 'Compare my spending this month vs last month.',
-    state: empty,
-    calc: Calc,
-    insights: Insights,
-    consentGranted: true,
-    useGemini: false
-  });
-  assert.strictEqual(emptyRes.ok, true);
-  assert.ok(emptyRes.reply.indexOf('not available') !== -1);
-
-  // Large history (> 40 transactions) is bounded to 25 relevant transactions
-  var bigState = Storage.createSampleData('2026-12-06');
-  for (var i = 0; i < 35; i++) {
-    bigState.transactions.push({
-      id: 'bulk_' + i,
-      date: '2026-11-15',
-      type: 'out',
-      amount: 20,
-      category: 'Other',
-      note: 'Misc item ' + i
-    });
-  }
-  bigState.transactions.push({
-    id: 'match_coffee',
-    date: '2026-10-05',
-    type: 'out',
-    amount: 180,
-    category: 'Food',
-    note: 'Specialty coffee beans'
-  });
-
-  var ctxObj = AI.buildMinimalContext(bigState, Calc, '2026-12-06', 'How much did I spend on coffee?', Insights);
-  assert.strictEqual(ctxObj.relevantTransactions.length, 25);
-  assert.ok(ctxObj.relevantTransactions.some(function (t) { return t.note === 'Specialty coffee beans'; }));
-  assert.ok(ctxObj.monthlyHistory.length >= 2);
-  assert.ok(ctxObj.yearlyHistory.length >= 1);
-  assert.ok(ctxObj.recentContributions.length >= 1);
-  assert.ok(ctxObj.insights.length >= 1);
-
-  var cmpRes = await AI.askAssistant({
-    question: 'Compare my spending this month vs last month.',
-    state: bigState,
-    calc: Calc,
-    insights: Insights,
-    consentGranted: true,
-    useGemini: false
-  });
-  assert.strictEqual(cmpRes.ok, true);
-  assert.ok(cmpRes.reply.indexOf('Recorded comparison') !== -1);
-});
 
 // 11. Savings milestones detection, duplicate prevention, and recalculation after edit/delete
 test('Milestones detect thresholds, prevent duplicates, and recalculate after edits/deletions', function () {
@@ -824,7 +643,6 @@ function runAppInMockEnv(opts) {
     renderGoals: function (ctx) { lastCtx = ctx; return { node: makeMockNode('div') }; },
     renderAnalytics: function (ctx) { lastCtx = ctx; return { node: makeMockNode('div') }; },
     renderInsights: function (ctx) { lastCtx = ctx; return { node: makeMockNode('div') }; },
-    renderAI: function (ctx) { lastCtx = ctx; return { node: makeMockNode('div') }; },
     renderSettings: function (ctx) { lastCtx = ctx; return { node: makeMockNode('div') }; }
   };
 
@@ -858,7 +676,6 @@ function runAppInMockEnv(opts) {
     MoneyWiseCalc: Calc,
     MoneyWiseInsights: Insights,
     MoneyWiseChallenges: Challenges,
-    MoneyWiseAI: AI,
     MoneyWiseCharts: {},
     MoneyWiseUI: mockUI,
     File: MockFile,
@@ -1139,7 +956,6 @@ test('Fix K: Analytics chart excludes archived goals from savings progress data'
     MoneyWiseCalc: Calc,
     MoneyWiseInsights: Insights,
     MoneyWiseChallenges: Challenges,
-    MoneyWiseAI: AI,
     MoneyWiseCharts: {
       renderSavingsProgressBar: function (_id, rows) { chartCalls.push(rows); }
     },
@@ -1192,7 +1008,6 @@ test('Fix L: Analytics chart handles empty active-goals list safely when only ar
     MoneyWiseCalc: Calc,
     MoneyWiseInsights: Insights,
     MoneyWiseChallenges: Challenges,
-    MoneyWiseAI: AI,
     MoneyWiseCharts: {
       renderSavingsProgressBar: function (_id, rows) { chartCalls.push(rows); }
     },
@@ -2158,7 +1973,6 @@ function makeTrackingDOM() {
     MoneyWiseCalc: Calc,
     MoneyWiseInsights: Insights,
     MoneyWiseChallenges: Challenges,
-    MoneyWiseAI: AI,
     MoneyWiseCharts: {},
     scrollTo: function () {}
   };
@@ -2295,44 +2109,6 @@ test('P1: Activity history records with HTML/script payloads render as literal t
   assert.strictEqual(dangerousAttr.length, 0, 'No event-handler attribute may receive activity script payload');
 });
 
-test('P1: AI chat messages with HTML/script payloads render as literal text', function () {
-  var env = makeTrackingDOM();
-  var UI = env.UI;
-
-  var ctx = {
-    aiState: {
-      messages: [
-        { role: 'user', text: XSS_SCRIPT },
-        { role: 'assistant', provider: 'local', text: XSS_IMG },
-        { role: 'assistant', provider: 'local', text: XSS_SVG }
-      ],
-      consentGranted: false,
-      isLoading: false,
-      draft: '',
-      error: null,
-      notice: null
-    },
-    ai: AI,
-    actions: { resetAiChat: function () {} }
-  };
-
-  var result = UI.renderAI(ctx);
-
-  var dangerousInner = env.innerHTMLWrites.filter(function (w) {
-    return w.value.indexOf('<script>') !== -1 || w.value.indexOf('<img') !== -1 || w.value.indexOf('<svg') !== -1 || w.value.indexOf('onerror=') !== -1 || w.value.indexOf('onload=') !== -1;
-  });
-  assert.strictEqual(dangerousInner.length, 0, 'innerHTML must never receive AI chat HTML/script payloads');
-
-  var chatText = env.textContentWrites.filter(function (w) {
-    return w.value.indexOf(XSS_SCRIPT) !== -1 || w.value.indexOf(XSS_IMG) !== -1 || w.value.indexOf(XSS_SVG) !== -1;
-  });
-  assert.ok(chatText.length > 0, 'Malicious AI chat message text must appear as textContent');
-
-  var dangerousAttr = env.setAttributeCalls.filter(function (a) {
-    return /^on\w+$/i.test(a.attr) && (a.value.indexOf('alert') !== -1);
-  });
-  assert.strictEqual(dangerousAttr.length, 0, 'No event-handler attribute may receive AI chat script payload');
-});
 
 test('P1: ui.js el() sets textContent not innerHTML for user text', function () {
   var env = makeTrackingDOM();

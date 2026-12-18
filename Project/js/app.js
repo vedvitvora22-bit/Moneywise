@@ -9,20 +9,11 @@
   var Calc = window.MoneyWiseCalc;
   var Insights = window.MoneyWiseInsights;
   var Challenges = window.MoneyWiseChallenges;
-  var AI = window.MoneyWiseAI;
   var Charts = window.MoneyWiseCharts;
   var UI = window.MoneyWiseUI;
 
   var loaded = Storage.loadState();
   var state = loaded.state;
-
-  function createWelcomeMessages() {
-    return [{
-      role: 'assistant',
-      provider: 'local',
-      text: 'Hi! I am MoneyWise AI — Your Personal Money Companion. Ask me about budgeting, how MoneyWise calculates your balances, or enable the consent toggle above if you want me to answer using your recorded MoneyWise summary.'
-    }];
-  }
 
   var ctx = {
     state: state,
@@ -30,20 +21,11 @@
     calc: Calc,
     insights: Insights,
     challenges: Challenges,
-    ai: AI,
     charts: Charts,
     currentView: 'dashboard',
     txFilters: { search: '', type: 'all', category: 'all', startDate: '', endDate: '' },
     activityFilters: { search: '', type: 'all' },
     analyticsFilters: { preset: 'all', startDate: '', endDate: '', budgetMonth: Calc.getTodayISO().slice(0, 7) },
-    aiState: {
-      messages: createWelcomeMessages(),
-      consentGranted: false,
-      isLoading: false,
-      draft: '',
-      error: null,
-      notice: null
-    },
     actions: {}
   };
 
@@ -145,7 +127,6 @@ function restoreState(snapshot) {
     else if (ctx.currentView === 'goals') result = UI.renderGoals(ctx);
     else if (ctx.currentView === 'analytics') result = UI.renderAnalytics(ctx);
     else if (ctx.currentView === 'insights') result = UI.renderInsights(ctx);
-    else if (ctx.currentView === 'ai') result = UI.renderAI(ctx);
     else if (ctx.currentView === 'settings') result = UI.renderSettings(ctx);
     else result = UI.renderDashboard(ctx);
 
@@ -831,54 +812,6 @@ function restoreState(snapshot) {
     );
   }
 
-  async function sendAiMessage(rawText) {
-    var text = (rawText || '').trim();
-    if (!text) {
-      ctx.aiState.error = 'Please type a question before sending.';
-      renderCurrentView();
-      return;
-    }
-    ctx.aiState.error = null;
-    ctx.aiState.notice = null;
-    ctx.aiState.draft = '';
-    ctx.aiState.messages.push({ role: 'user', text: text });
-    ctx.aiState.isLoading = true;
-    renderCurrentView();
-
-    var history = ctx.aiState.consentGranted
-      ? ctx.aiState.messages
-        .slice(1, -1)
-        .slice(-6)
-        .map(function (m) { return { role: m.role === 'user' ? 'user' : 'model', text: m.text }; })
-      : [];
-
-    var res = await AI.askAssistant({
-      question: text,
-      state: ctx.state,
-      calc: Calc,
-      insights: Insights,
-      consentGranted: ctx.aiState.consentGranted,
-      history: history
-    });
-
-    ctx.aiState.isLoading = false;
-    if (!res.ok) {
-      ctx.aiState.error = res.error || 'Could not generate a response.';
-    } else {
-      ctx.aiState.messages.push({ role: 'assistant', provider: res.provider, text: res.reply });
-      if (res.notice) ctx.aiState.notice = res.notice;
-    }
-    renderCurrentView();
-  }
-
-  function resetAiChat() {
-    ctx.aiState.messages = createWelcomeMessages();
-    ctx.aiState.error = null;
-    ctx.aiState.notice = null;
-    ctx.aiState.draft = '';
-    renderCurrentView();
-  }
-
   ctx.actions = {
     navigate: navigate,
     renderCurrentView: renderCurrentView,
@@ -903,9 +836,7 @@ function restoreState(snapshot) {
     applyImport: applyImport,
     loadSampleData: loadSampleData,
     removeSampleData: removeSampleData,
-    clearAllData: clearAllData,
-    sendAiMessage: sendAiMessage,
-    resetAiChat: resetAiChat
+    clearAllData: clearAllData
   };
 
   // --- Wire Global Events ---

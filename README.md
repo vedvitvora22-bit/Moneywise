@@ -118,14 +118,15 @@ Run it from the repository root:
 node Project/tests/run-tests.js
 ```
 
-**Latest reported test result:** 107 passed, 0 failed.
+**Latest reported test result:** 100 passed, 0 failed.
 
 ## Development Tools and Acknowledgements
 
 The following tools were used during the development of MoneyWise:
 
-- **Google Antigravity:** Used to build and develop the application.
-- **Kilo Code:** Used for code edits, refinements, and subsequent development tasks.
+- **ChatGPT (OpenAI):** Used for overall project planning, feature conceptualization and planning, architecture discussions, and development guidance.
+- **Google Antigravity:** Used for building and developing the application.
+- **Kilo Code:** Used for code editing, modifications, and refinements. Used within Visual Studio Code (VS Code).
 
 These tools supported the development workflow. MoneyWise is implemented using the web technologies and libraries listed in the Technology Stack section.
 
@@ -146,7 +147,7 @@ MoneyWise is hosted on Vercel, with its source code maintained on GitHub.
 - Dashboard, analytics, and insights implemented.
 - Local data persistence and backup/restore functionality implemented.
 - Responsive layouts implemented.
-- Automated test suite: 107 passed, 0 failed (latest reported run).
+- Automated test suite: 100 passed, 0 failed (latest reported run).
 - Production deployment completed.
 
 ## Limitations

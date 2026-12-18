@@ -1219,129 +1219,6 @@
     return { node: container, afterMount: null };
   }
 
-  function renderAI(ctx) {
-    var aiState = ctx.aiState;
-    var AI = ctx.ai;
-    var container = el('div');
-
-    container.appendChild(el('div', { className: 'page-header' }, [
-      el('div', null, [
-        el('h1', { className: 'page-title', text: 'MoneyWise AI' }),
-        el('p', { className: 'page-subtitle', text: 'Your Personal Money Companion — ask about your spending, goals, budgets, or MoneyWise' })
-      ]),
-      el('div', { className: 'header-actions' }, [
-        el('button', { type: 'button', className: 'btn btn-secondary btn-sm', onClick: ctx.actions.resetAiChat }, [icon('rotate-ccw'), 'New Conversation'])
-      ])
-    ]));
-
-    // Local-Only Privacy & Non-Advice Notice
-    var consentCheckbox = el('input', {
-      type: 'checkbox',
-      id: 'ai-consent-toggle',
-      checked: aiState.consentGranted,
-      onChange: function (e) {
-        aiState.consentGranted = e.target.checked;
-        if (!aiState.consentGranted) {
-          ctx.actions.resetAiChat();
-        } else {
-          ctx.actions.renderCurrentView();
-        }
-      }
-    });
-
-    var chatCard = el('div', { className: 'card chat-shell' }, [
-      el('div', { className: 'consent-card' }, [
-        el('div', { className: 'consent-row' }, [
-          el('label', { className: 'consent-toggle', for: 'ai-consent-toggle' }, [
-            consentCheckbox,
-            'Include my local MoneyWise summary'
-          ]),
-          badge('100% Local · No External AI', 'success')
-        ]),
-        el('p', {
-          style: 'margin:0;font-size:0.78rem;color:var(--text-muted);',
-          text: 'This assistant operates 100% locally in your browser and never sends questions, conversation history, or financial records to any external AI service or server. Responses provide general educational concepts and arithmetic summaries of your recorded entries—not financial advice.'
-        })
-      ])
-    ]);
-
-    // Suggested Questions
-    var chips = el('div', { className: 'chat-chips' });
-    AI.SUGGESTED_QUESTIONS.forEach(function (q) {
-      chips.appendChild(el('button', {
-        type: 'button',
-        className: 'chat-chip',
-        text: q,
-        disabled: aiState.isLoading,
-        onClick: function () { ctx.actions.sendAiMessage(q); }
-      }));
-    });
-    chatCard.appendChild(chips);
-
-    // Messages
-    var msgList = el('div', { className: 'chat-messages', id: 'ai-chat-messages' });
-    aiState.messages.forEach(function (m) {
-      var isUser = m.role === 'user';
-      var bubbleChildren = [];
-      if (!isUser) {
-        bubbleChildren.push(el('div', { className: 'chat-meta' }, [
-          el('strong', { text: 'MoneyWise AI' }),
-          badge('Local Assistant', 'neutral')
-        ]));
-      }
-      bubbleChildren.push(el('div', { text: m.text }));
-      msgList.appendChild(el('div', { className: 'chat-bubble ' + (isUser ? 'user' : 'assistant') }, bubbleChildren));
-    });
-
-    if (aiState.isLoading) {
-      msgList.appendChild(el('div', { className: 'chat-bubble assistant', text: 'Thinking…' }));
-    }
-    chatCard.appendChild(msgList);
-
-    if (aiState.notice) {
-      chatCard.appendChild(el('div', { style: 'font-size:0.8rem;color:var(--text-muted);', text: aiState.notice }));
-    }
-    if (aiState.error) {
-      chatCard.appendChild(el('div', { className: 'field-error', text: aiState.error }));
-    }
-
-    // Composer
-    var input = el('input', {
-      type: 'text',
-      id: 'ai-chat-input',
-      className: 'input',
-      maxlength: '800',
-      placeholder: 'Ask MoneyWise AI about your spending, goals, or budgets…',
-      value: aiState.draft || '',
-      disabled: aiState.isLoading,
-      onInput: function (e) { aiState.draft = e.target.value; },
-      onKeydown: function (e) {
-        if (e.key === 'Enter' && !e.shiftKey) {
-          e.preventDefault();
-          ctx.actions.sendAiMessage(input.value);
-        }
-      }
-    });
-
-    var sendBtn = el('button', {
-      type: 'button',
-      className: 'btn btn-primary',
-      disabled: aiState.isLoading,
-      onClick: function () { ctx.actions.sendAiMessage(input.value); }
-    }, [icon('send'), aiState.isLoading ? 'Sending…' : 'Send']);
-
-    chatCard.appendChild(el('div', { className: 'chat-composer' }, [input, sendBtn]));
-    container.appendChild(chatCard);
-
-    return {
-      node: container,
-      afterMount: function () {
-        var box = document.getElementById('ai-chat-messages');
-        if (box) box.scrollTop = box.scrollHeight;
-      }
-    };
-  }
-
   function renderSettings(ctx) {
     var prefs = ctx.state.preferences;
     var container = el('div');
@@ -1441,7 +1318,6 @@
     renderGoals: renderGoals,
     renderAnalytics: renderAnalytics,
     renderInsights: renderInsights,
-    renderAI: renderAI,
     renderSettings: renderSettings
   };
 })(window);

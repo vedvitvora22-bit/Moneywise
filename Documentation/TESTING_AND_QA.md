@@ -1,7 +1,7 @@
 # MoneyWise — Testing & QA Record
 
 ## Automated Unit & Integration Tests (`Project/tests/run-tests.js`)
-Executed via `node Project/tests/run-tests.js` after the final edit: **14 passed, 0 failed**.
+Executed via `node Project/tests/run-tests.js` after the final edit: **100 passed, 0 failed**.
 - Transaction validation (rejects zero, negative, invalid dates like `2026-02-30`, invalid types, mismatched categories; allows future-dated expenses).
 - Future-dated income validation (today and yesterday accepted; tomorrow rejected with `"Income transactions cannot be dated in the future."`; editing an existing income to a future date rejected; invalid transactions do not alter stored data).
 - Core accounting (`cashBalance`, `allocatedSavings`, `unallocatedBalance`, no double-counting).
@@ -12,7 +12,6 @@ Executed via `node Project/tests/run-tests.js` after the final edit: **14 passed
 - Corrupted `localStorage` recovery and JSON backup validation.
 - Savings milestones (threshold detection, duplicate prevention, recalculation after contribution edits and deletions).
 - Smart savings challenges (activity-based generation, acceptance, completion, duplicate prevention, and `localStorage` persistence across reload).
-- MoneyWise AI (question-relevant record retrieval, large-history bounding to 25 transactions, monthly/yearly history, empty-data handling, consent enforcement and revocation clearing history, HTTP 503 + local fallback when `GEMINI_API_KEY` is missing, and verification that `GEMINI_API_KEY` never appears in frontend JS).
 
 ## Live Browser End-to-End & Responsive QA
 Executed against `http://localhost:4173` serving `Project/`: **0 console errors** across all steps.
