@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- MoneyWise wallet icon — forest-green rounded square with white wallet symbol -->
+  <rect x="2" y="2" width="28" height="28" rx="7" fill="#2d5a3d"/>
+  <g fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- wallet body -->
+    <rect x="8" y="11" width="16" height="16" rx="3"/>
+    <!-- wallet flap edge -->
+    <line x1="8" y1="17" x2="24" y2="17"/>
+    <!-- wallet clasp detail -->
+    <circle cx="16" cy="14" r="1.4" fill="#ffffff"/>
+  </g>
+</svg>

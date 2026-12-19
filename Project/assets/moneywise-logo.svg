@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 200" width="520" height="200">
+  <!-- MoneyWise full logo lockup — transparent background -->
+  <!-- Icon: forest-green rounded square with white wallet symbol -->
+  <g transform="translate(24, 16)">
+    <rect x="0" y="0" width="168" height="168" rx="18" fill="#2d5a3d"/>
+    <g fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" transform="translate(34, 34)">
+      <rect x="0" y="0" width="100" height="100" rx="8"/>
+      <line x1="0" y1="42" x2="100" y2="42"/>
+      <circle cx="50" cy="34" r="7" fill="#ffffff"/>
+    </g>
+  </g>
+  <!-- Wordmark: MoneyWise — bold serif, near-black -->
+  <text x="224" y="122" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="56" letter-spacing="-0.01em" fill="#1a1a1a" text-anchor="start" dominant-baseline="middle">MoneyWise</text>
+  <!-- Tagline: Your money. Your goals. — grey sans -->
+  <text x="224" y="158" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="400" letter-spacing="0.02em" fill="#6b7280" text-anchor="start" dominant-baseline="middle">Your money. Your goals.</text>
+</svg>

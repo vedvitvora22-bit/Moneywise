@@ -249,7 +249,7 @@
         type: 'info',
         category: 'Budget Math',
         title: exceededBudget.category + ' spending is over the ' + currentMonth + ' limit by ' + calc.formatCurrency(Math.abs(exceededBudget.remaining), currency),
-        message: 'Recorded ' + exceededBudget.category + ' spending (' + calc.formatCurrency(exceededBudget.spent, currency) + ') is above your ' + calc.formatCurrency(exceededBudget.limit, currency) + ' limit. You can review or adjust this limit in Analytics.'
+        message: 'Recorded ' + exceededBudget.category + ' spending (' + calc.formatCurrency(exceededBudget.spent, currency) + ') is above your ' + calc.formatCurrency(exceededBudget.limit, currency) + ' limit. You can review or adjust this limit in Analytics & Budget.'
       });
     } else if (tightBudget) {
       var daysLeftInMonth = Math.max(1, new Date(Number(parts[0]), Number(parts[1]), 0).getDate() - (Number(today.slice(8, 10)) || 1) + 1);

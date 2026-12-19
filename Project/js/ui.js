@@ -1025,7 +1025,7 @@
     var container = el('div');
     container.appendChild(el('div', { className: 'page-header' }, [
       el('div', null, [
-        el('h1', { className: 'page-title', text: 'Analytics & Budgets' }),
+        el('h1', { className: 'page-title', text: 'Analytics & Budget' }),
         el('p', { className: 'page-subtitle', text: 'Visualise spending patterns, trends, and monthly category budgets' })
       ])
     ]));
